@@ -2,6 +2,7 @@
 // See the LICENCE file in the repository root for full licence text.
 
 using System;
+using System.Numerics;
 
 namespace osu.Framework.Utils
 {
@@ -31,6 +32,21 @@ namespace osu.Framework.Utils
             1e70, 1e71, 1e72, 1e73, 1e74, 1e75, 1e76, 1e77, 1e78, 1e79,
             1e80
         ];
+
+        /// <summary>
+        /// Any number to <see cref="decimal"/>: <see cref="float"/> and <see cref="double"/> like .NET 10
+        /// (<see cref="FromSingle"/>, <see cref="FromDouble"/>), everything else as <see cref="decimal.CreateTruncating{TOther}"/>.
+        /// </summary>
+        public static decimal From<T>(T value)
+            where T : INumberBase<T>
+        {
+            if (typeof(T) == typeof(float))
+                return FromSingle(float.CreateTruncating(value));
+            if (typeof(T) == typeof(double))
+                return FromDouble(double.CreateTruncating(value));
+
+            return decimal.CreateTruncating(value);
+        }
 
         /// <summary>
         /// <paramref name="value"/> rounded to 7 significant digits, as <c>(decimal)value</c> gave on .NET 10.

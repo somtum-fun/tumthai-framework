@@ -30,6 +30,14 @@ namespace osu.Framework.Tests.MathUtils
         public void TestFromDouble(double value, string expected) => Assert.That(LegacyDecimal.FromDouble(value).ToString(System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo(expected));
 
         [Test]
+        public void TestGeneric()
+        {
+            Assert.That(LegacyDecimal.From(1.4f), Is.EqualTo(1.4m));
+            Assert.That(LegacyDecimal.From(180.3), Is.EqualTo(180.3m));
+            Assert.That(LegacyDecimal.From(42), Is.EqualTo(42m));
+        }
+
+        [Test]
         public void TestOutOfRange()
         {
             Assert.Throws<OverflowException>(() => LegacyDecimal.FromDouble(1e30));
