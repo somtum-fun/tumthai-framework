@@ -74,19 +74,33 @@ namespace osu.Framework.Bindables
 
         private void setValue(T value)
         {
-            decimal decPrecision = decimal.CreateTruncating(Precision);
+            decimal decPrecision = toDecimal(Precision);
 
             if (decPrecision > 0)
             {
                 // this rounding is purposefully performed on `decimal` to ensure that the resulting value is the closest possible floating-point
                 // number to actual real-world base-10 decimals, as that is the most common usage of precision.
-                decimal accurateResult = decimal.CreateTruncating(T.Clamp(value, MinValue, MaxValue));
+                decimal accurateResult = toDecimal(T.Clamp(value, MinValue, MaxValue));
                 accurateResult = Math.Round(accurateResult / decPrecision) * decPrecision;
 
                 base.Value = T.CreateTruncating(accurateResult);
             }
             else
                 base.Value = value;
+        }
+
+        /// <summary>
+        /// TumThai!Next (.NET 11): floating-point values convert like older .NET (rounded to their significant digits), so
+        /// the rounding above still lands on real base-10 values (5.2f stays 5.2f; an exact conversion gave 5.2000003f).
+        /// </summary>
+        private static decimal toDecimal(T value)
+        {
+            if (typeof(T) == typeof(float))
+                return LegacyDecimal.FromSingle(float.CreateTruncating(value));
+            if (typeof(T) == typeof(double))
+                return LegacyDecimal.FromDouble(double.CreateTruncating(value));
+
+            return decimal.CreateTruncating(value);
         }
 
         protected override T DefaultMinValue => T.MinValue;
