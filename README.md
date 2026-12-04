@@ -1,73 +1,58 @@
-<p align="center">
-  <img width="500px" src="assets/o!f Logo Large FC.svg">
-</p>
+# tumthai-framework
 
-# osu!framework
+The engine behind **TumThai!Next**, somtum.fun's game client. It is a fork of [osu!framework](https://github.com/ppy/osu-framework) by [ppy](https://github.com/ppy), kept in sync with it, with changes to how the game renders, times its frames and handles input and audio.
 
-[![Build status](https://github.com/ppy/osu-framework/actions/workflows/ci.yml/badge.svg?branch=master&event=push)](https://github.com/ppy/osu-framework/actions/workflows/ci.yml)
-[![GitHub release](https://img.shields.io/github/release/ppy/osu-framework.svg)](https://github.com/ppy/osu-framework/releases/latest)
-[![CodeFactor](https://www.codefactor.io/repository/github/ppy/osu-framework/badge)](https://www.codefactor.io/repository/github/ppy/osu-framework)
-[![dev chat](https://discordapp.com/api/guilds/188630481301012481/widget.png?style=shield)](https://discord.gg/ppy)
+TumThai itself comes in two streams. **TumThai** is osu!lazer's own codebase with somtum.fun's add-ons and runs on stock osu!framework. **TumThai!Next** runs on this fork. The game lives at [somtum-fun/TumThai](https://github.com/somtum-fun/TumThai).
 
-A game framework written with [osu!](https://github.com/ppy/osu) in mind.
+## Branches
 
-## Developing a game using osu!framework
+| Branch | What it is |
+|---|---|
+| `tumthai-next` | **Our work.** ppy's framework plus our changes; TumThai!Next builds against it. Pull requests go here. |
+| `master` | A plain mirror of [ppy/osu-framework](https://github.com/ppy/osu-framework) `master`, nothing of ours. Used to merge ppy's changes into `tumthai-next`. |
 
-If you are interested in **creating a project** using the framework, please start from the [getting started](https://github.com/ppy/osu-framework/wiki/Setting-up-your-first-project) wiki resources (or jump straight over to the [project templates](https://github.com/ppy/osu-framework/tree/master/osu.Framework.Templates)). You can either start off from an empty project, or take a peek at a working sample game. Either way, full project structure, cross-platform support, and  a testing setup are included!
+We merge ppy's `master` into `tumthai-next` regularly, so fixes from ppy reach TumThai!Next too.
 
-The rest of the information on this page is related to working *on* the framework, not *using* it!
+## What's different from osu!framework
 
-## Objectives
+- **Rendering**: a frame limiter mode with no cap, skipping fully transparent buffered containers, texture bind tracing.
+- **Frame rates and timing**: frame rates past 1000 fps; a chosen display refresh rate on Android (`PreferredDisplayRefreshRate`).
+- **Input and audio**: input and audio polling from 500 to 8000 Hz, latency probing.
+- **Renderers**: Vulkan as a desktop option.
+- **.NET 11**, with float/double to decimal conversions kept as they were on .NET 10 (`LegacyDecimal`), so precision rounding and anything that depends on it don't change.
+- **Compatibility**: `framework.ini` stays readable by stock osu!framework (TumThai and TumThai!Next share it), and rulesets built against stock osu!framework still load.
 
-This framework is intended to take steps beyond what you would normally expect from a game framework. This means things like basic UI elements, text rendering, advanced input handling (textboxes) and performance overlays are provided out-of-the-box. Any of the osu! code that is deemed useful to other game projects will live in this framework project.
+## Building
 
-- Anywhere we implement graphical components, they will be displayed with a generic design and will be derivable for further customisation.
-- Common elements used by games (texture caching, font loading) will be automatically initialised at runtime.
-- Allow for isolated development of components via a solid testing environment (`VisualTests` and `TestCases`). Check the [wiki](https://github.com/ppy/osu-framework/wiki/Development-and-Testing) for more information on how these can be used to streamline development.
+You need the [.NET 11 SDK](https://dotnet.microsoft.com/download). On Linux, a system-wide ffmpeg is needed for video. Any C# IDE works ([Rider](https://www.jetbrains.com/rider/), [Visual Studio](https://visualstudio.microsoft.com/vs/), [VS Code](https://code.visualstudio.com/) with the C# Dev Kit); open one of the platform `.slnf` files.
 
-## Requirements
+```shell
+git clone -b tumthai-next https://github.com/somtum-fun/tumthai-framework osu-framework
+cd osu-framework
+dotnet test osu.Framework.Tests/osu.Framework.Tests.csproj
+```
 
-- A desktop platform with the [.NET 10 SDK](https://dotnet.microsoft.com/download).
-- When running on linux, please have a system-wide ffmpeg installation available to support video decoding.
-- When working with the codebase, we recommend using an IDE with intellisense and syntax highlighting, such as [Visual Studio 2019+](https://visualstudio.microsoft.com/vs/), [Jetbrains Rider](https://www.jetbrains.com/rider/), or [Visual Studio Code](https://code.visualstudio.com/) with the [EditorConfig](https://marketplace.visualstudio.com/items?itemName=EditorConfig.EditorConfig) and [C#](https://marketplace.visualstudio.com/items?itemName=ms-dotnettools.csharp) plugin installed.
+To run TumThai!Next against your copy, clone the game beside it; it references `../osu-framework`:
 
-### Building
+```shell
+git clone -b tumthai-next https://github.com/somtum-fun/TumThai
+cd TumThai && dotnet run --project osu.Desktop
+```
 
-Build configurations for the recommended IDEs (listed above) are included. You should use the provided Build/Run functionality of your IDE to get things going. When testing or building new components, it's highly encouraged you use the `VisualTests` project/configuration. More information on this provided [below](#contributing).
-
-- Visual Studio / Rider users should load the project via one of the platform-specific .slnf files, rather than the main .sln. This will allow access to template run configurations.
-
-### Code analysis
-
-Code analysis can be run with `powershell ./InspectCode.ps1` or `InspectCode.sh`.
+New components and fixes are best developed and checked in the visual tests (`osu.Framework.Tests`, run as an app); see ppy's [development and testing](https://github.com/ppy/osu-framework/wiki/Development-and-Testing) guide.
 
 ## Contributing
 
-Contributions can be made via pull requests to this repository.
+**Engine changes for TumThai!Next belong here**, as a pull request to `tumthai-next`: rendering, frame timing, input, audio, windowing, renderers and platform code. Game features and fixes go to [TumThai](https://github.com/somtum-fun/TumThai) instead. Please read [somtum.fun's contributing guide](https://github.com/somtum-fun/.github/blob/main/CONTRIBUTING.md) first, including its rules on AI tools.
 
-If you're unsure of what you can help with, check out the [list of open issues](https://github.com/ppy/osu-framework/issues) (especially those with the ["good first issue"](https://github.com/ppy/osu-framework/issues?q=is%3Aissue+is%3Aopen+sort%3Aupdated-desc+label%3A%22good+first+issue%22) label).
+Keep changes easy to carry across ppy merges: small, focused commits, and existing behaviour unchanged where you can.
 
-Before starting, please make sure you are familiar with the [development and testing](https://github.com/ppy/osu-framework/wiki/Development-and-Testing) procedure we have set up. New component development, and where possible, bug fixing and debugging existing components **should always be done under VisualTests**.
-
-Note that while we already have certain standards in place, nothing is set in stone. If you have an issue with the way code is structured; with any libraries we are using; with any processes involved with contributing, *please* bring it up. We welcome all feedback so we can make contributing to this project as pain-free as possible.
-
-Our team believes in **human contributions**. Any contribution – be it an issue report or a pull request – which is created by, documented by, or aided by AI/LLM usage will typically be **closed and locked without further discussion**.
+**This is not ppy's repository.** Bugs in this fork are reported here, not to ppy/osu-framework. ppy closes contributions made with AI and isn't responsible for this fork; see [their contributing guide](https://github.com/ppy/osu-framework/blob/master/CONTRIBUTING.md).
 
 ## Licence
 
-This framework is licensed under the [MIT licence](https://opensource.org/licenses/MIT). Please see [the licence file](LICENCE) for more information. [tl;dr](https://tldrlegal.com/license/mit-license) you can do whatever you want as long as you include the original copyright and license notice in any copy of the software/source.
+Like osu!framework, this fork is under the [MIT licence](LICENCE): do what you like, as long as you keep the copyright and licence notice ([tl;dr](https://tldrlegal.com/license/mit-license)). osu!framework is by ppy Pty Ltd and its contributors.
 
-The BASS audio library (a dependency of this framework) is a commercial product. While it is free for non-commercial use, please ensure to [obtain a valid licence](http://www.un4seen.com/bass.html#license) if you plan on distributing any application using it commercially.
+The BASS audio library (a dependency of this framework) is a commercial product. It is free for non-commercial use; [get a licence](http://www.un4seen.com/bass.html#license) if you distribute an application that uses it commercially.
 
-## Projects that use osu!framework
-
-Here are some early examples of projects powered by osu!framework:
-
-- [osu!](https://github.com/ppy/osu) – rhythm is just a *click* away!
-- [GDEdit](https://github.com/gd-edit/GDE) - A third-party Geometry Dash editor.
-- [Vignette](https://github.com/vignette-project/vignette) - An OpenCV-based facial recognition software for Live2D
-- [IWBTM](https://github.com/EVAST9919/iwbtm) - A platform game with level editor based off of "I Wanna..." games
-- [DeltaDash](https://deltada.sh/) - A multi-direction, lane-based scroller rhythm game
-- [fluXis](https://github.com/TeamFluXis/fluXis) - A community-driven rhythm game with a focus on creativity and expression
-
-See more (or post your own work) in [this discussion thread](https://github.com/ppy/osu-framework/discussions/6771)!
+The "osu!" and "ppy" names and branding are trademarks of ppy and aren't covered by the licence.
