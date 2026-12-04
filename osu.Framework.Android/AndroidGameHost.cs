@@ -50,6 +50,11 @@ namespace osu.Framework.Android
             activity.SetPreferredRefreshRate(targetHz);
         }
 
+        public override void SetSurfaceFrameRateCap(int capHz)
+        {
+            activity.SetSurfaceFrameRateCap(capHz);
+        }
+
         protected override void DrawFrame()
         {
             if (AndroidGameActivity.Surface.IsSurfaceReady)

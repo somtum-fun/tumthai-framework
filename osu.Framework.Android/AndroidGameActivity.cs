@@ -39,6 +39,13 @@ namespace osu.Framework.Android
 
         internal int PreferredRefreshRateHz { get; private set; }
 
+        internal int SurfaceFrameRateCapHz { get; private set; }
+
+        internal int EffectiveSurfaceRefreshRateHz =>
+            SurfaceFrameRateCapHz > 0
+                ? (PreferredRefreshRateHz > 0 ? Math.Min(PreferredRefreshRateHz, SurfaceFrameRateCapHz) : SurfaceFrameRateCapHz)
+                : PreferredRefreshRateHz;
+
         internal void SetPreferredRefreshRate(int targetHz)
         {
             PreferredRefreshRateHz = Math.Max(0, targetHz);
@@ -49,7 +56,20 @@ namespace osu.Framework.Android
             RunOnUiThread(() =>
             {
                 requestPreferredDisplayMode();
-                (MSurface as AndroidGameSurface)?.RequestSurfaceFrameRate(PreferredRefreshRateHz);
+                (MSurface as AndroidGameSurface)?.RequestSurfaceFrameRate();
+            });
+        }
+
+        internal void SetSurfaceFrameRateCap(int capHz)
+        {
+            SurfaceFrameRateCapHz = Math.Max(0, capHz);
+
+            if (!OperatingSystem.IsAndroidVersionAtLeast(30))
+                return;
+
+            RunOnUiThread(() =>
+            {
+                (MSurface as AndroidGameSurface)?.RequestSurfaceFrameRate();
             });
         }
 

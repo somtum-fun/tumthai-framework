@@ -79,7 +79,7 @@ namespace osu.Framework.Android
                 if (surface == null || !surface.IsValid)
                     return;
 
-                int targetHz = preferredHz >= 0 ? preferredHz : activity.PreferredRefreshRateHz;
+                int targetHz = preferredHz >= 0 ? preferredHz : activity.EffectiveSurfaceRefreshRateHz;
 
                 if (targetHz > 0)
                 {

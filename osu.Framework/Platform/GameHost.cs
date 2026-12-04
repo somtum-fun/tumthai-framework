@@ -1255,6 +1255,23 @@ namespace osu.Framework.Platform
         {
         }
 
+        /// <summary>
+        /// Optional upper bound on the draw frame rate in Hz (0 = disabled).
+        /// Used for menu/idle frame rate caps without altering the user's gameplay frame limiter or hardware display mode.
+        /// </summary>
+        public BindableInt DrawFrameRateCap { get; } = new BindableInt(0)
+        {
+            MinValue = 0,
+            MaxValue = 1000,
+        };
+
+        /// <summary>
+        /// Hints a temporary surface frame rate cap in Hz (0 = restore preferred display refresh rate) without changing the hardware display mode.
+        /// </summary>
+        public virtual void SetSurfaceFrameRateCap(int capHz)
+        {
+        }
+
         private IBindable<DisplayMode> currentDisplayMode;
 
         private Bindable<string> ignoredInputHandlers;
@@ -1305,6 +1322,12 @@ namespace osu.Framework.Platform
             PreferredDisplayRefreshRate.BindValueChanged(v =>
             {
                 SetPreferredDisplayRefreshRate(v.NewValue);
+                updateFrameSyncMode();
+            });
+
+            DrawFrameRateCap.BindValueChanged(v =>
+            {
+                SetSurfaceFrameRateCap(v.NewValue);
                 updateFrameSyncMode();
             });
 
@@ -1464,6 +1487,9 @@ namespace osu.Framework.Platform
                 if (frameSyncMode.Value != FrameSync.UnlimitedNoCap || deferred)
                     updateLimiter = configuredHz;
             }
+
+            if (DrawFrameRateCap.Value > 0)
+                drawLimiter = Math.Min(drawLimiter, DrawFrameRateCap.Value);
 
             MaximumDrawHz = drawLimiter;
             MaximumUpdateHz = executionMode.Value == ExecutionMode.SingleThread ? drawLimiter : updateLimiter;
