@@ -136,18 +136,15 @@ namespace osu.Framework.Audio
             throw new ArgumentException($"{nameof(AdjustableProperty)} \"{type}\" is missing mapping", nameof(type));
         }
 
-        private static readonly Func<double, double, double> multiply_aggregate = static (a, b) => a * b;
-        private static readonly Func<double, double, double> add_aggregate = static (a, b) => a + b;
-
         private Func<double, double, double> getAggregateFunction(AdjustableProperty type)
         {
             switch (type)
             {
                 default:
-                    return multiply_aggregate;
+                    return (a, b) => a * b;
 
                 case AdjustableProperty.Balance:
-                    return add_aggregate;
+                    return (a, b) => a + b;
             }
         }
     }

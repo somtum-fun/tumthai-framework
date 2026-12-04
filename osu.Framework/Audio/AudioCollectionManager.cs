@@ -13,13 +13,12 @@ namespace osu.Framework.Audio
         where T : AudioComponent
     {
         internal List<T> Items = new List<T>();
-        private readonly HashSet<T> itemSet = new HashSet<T>(ReferenceEqualityComparer.Instance);
 
         public void AddItem(T item)
         {
             EnqueueAction(delegate
             {
-                if (!itemSet.Add(item)) return;
+                if (Items.Contains(item)) return;
 
                 if (item is IAdjustableAudioComponent adjustable)
                     adjustable.BindAdjustments(this);
@@ -33,19 +32,12 @@ namespace osu.Framework.Audio
         {
             EnqueueAction(() =>
             {
-                if (!itemSet.Remove(item)) return;
+                if (!Items.Contains(item)) return;
 
                 if (item is IAdjustableAudioComponent adjustable)
                     adjustable.UnbindAdjustments(this);
 
-                int index = Items.IndexOf(item);
-                if (index >= 0)
-                {
-                    int last = Items.Count - 1;
-                    Items[index] = Items[last];
-                    Items.RemoveAt(last);
-                }
-
+                Items.Remove(item);
                 ItemRemoved(item);
             });
         }
@@ -62,16 +54,13 @@ namespace osu.Framework.Audio
         {
             base.UpdateChildren();
 
-            for (int i = Items.Count - 1; i >= 0; i--)
+            for (int i = 0; i < Items.Count; i++)
             {
                 var item = Items[i];
 
                 if (!item.IsAlive)
                 {
-                    int last = Items.Count - 1;
-                    Items[i] = Items[last];
-                    Items.RemoveAt(last);
-                    itemSet.Remove(item);
+                    Items.RemoveAt(i--);
                     ItemRemoved(item);
                     continue;
                 }
