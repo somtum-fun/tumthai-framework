@@ -44,6 +44,24 @@ namespace osu.Framework.Graphics.Containers
     public partial class BufferedContainer<T> : Container<T>, IBufferedContainer, IBufferedDrawable
         where T : Drawable
     {
+        private bool bypassBuffer;
+
+        /// <summary>
+        /// When true, bypasses frame buffer rendering and draws children directly with zero FBO overhead.
+        /// </summary>
+        public bool BypassBuffer
+        {
+            get => bypassBuffer;
+            set
+            {
+                if (bypassBuffer == value)
+                    return;
+
+                bypassBuffer = value;
+                Invalidate(Invalidation.DrawNode);
+            }
+        }
+
         private bool drawOriginal;
 
         /// <summary>

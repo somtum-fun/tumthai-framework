@@ -80,8 +80,19 @@ namespace osu.Framework.Graphics
         /// <returns>A version representing this <see cref="DrawNode"/>'s state.</returns>
         protected virtual long GetDrawVersion() => InvalidationID;
 
+        /// <summary>
+        /// When true, skips frame buffer allocation/blitting and draws <see cref="Child"/> directly.
+        /// </summary>
+        protected virtual bool BypassBuffer => false;
+
         protected sealed override void Draw(IRenderer renderer)
         {
+            if (BypassBuffer)
+            {
+                DrawOther(Child, renderer);
+                return;
+            }
+
             if (!SharedData.IsInitialised)
                 SharedData.Initialise(renderer);
 

@@ -26,6 +26,8 @@ namespace osu.Framework.Android
     public class AndroidGameHost : SDLGameHost
     {
         private readonly AndroidGameActivity activity;
+        private ThermalListener? thermalListener;
+        private PowerManager? thermalPowerManager;
 
         private readonly ChoreographerVsyncWaiter vsyncWaiter = new ChoreographerVsyncWaiter();
 
@@ -41,6 +43,62 @@ namespace osu.Framework.Android
                 defaultOverrides.Add(FrameworkSetting.ExecutionMode, ExecutionMode.SingleThread);
 
             base.SetupConfig(defaultOverrides);
+
+            initThermalMonitoring();
+        }
+
+        private void initThermalMonitoring()
+        {
+            try
+            {
+                var powerManager = activity.GetSystemService(Context.PowerService) as PowerManager;
+                if (powerManager == null)
+                    return;
+
+                HostLowPowerMode.Value = powerManager.IsPowerSaveMode;
+
+                if (OperatingSystem.IsAndroidVersionAtLeast(29))
+                {
+                    HostThermalStatus.Value = mapThermalStatus(powerManager.CurrentThermalStatus);
+                    thermalPowerManager = powerManager;
+                    thermalListener = new ThermalListener(status =>
+                    {
+                        var mapped = mapThermalStatus(status);
+                        UpdateThread?.Scheduler.Add(() =>
+                        {
+                            HostThermalStatus.Value = mapped;
+                            HostLowPowerMode.Value = powerManager.IsPowerSaveMode;
+                        });
+                    });
+                    powerManager.AddThermalStatusListener(thermalListener);
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Log($"[Android] Failed to initialize thermal monitoring: {e.Message}");
+            }
+        }
+
+        [System.Runtime.Versioning.SupportedOSPlatform("android29.0")]
+        private static Platform.ThermalStatus mapThermalStatus(global::Android.OS.ThermalStatus status) => status switch
+        {
+            global::Android.OS.ThermalStatus.None => Platform.ThermalStatus.None,
+            global::Android.OS.ThermalStatus.Light => Platform.ThermalStatus.Light,
+            global::Android.OS.ThermalStatus.Moderate => Platform.ThermalStatus.Moderate,
+            global::Android.OS.ThermalStatus.Severe => Platform.ThermalStatus.Severe,
+            _ => Platform.ThermalStatus.Critical,
+        };
+
+        private sealed class ThermalListener : Java.Lang.Object, PowerManager.IOnThermalStatusChangedListener
+        {
+            private readonly Action<global::Android.OS.ThermalStatus> onChanged;
+
+            public ThermalListener(Action<global::Android.OS.ThermalStatus> onChanged)
+            {
+                this.onChanged = onChanged;
+            }
+
+            public void OnThermalStatusChanged(global::Android.OS.ThermalStatus status) => onChanged(status);
         }
 
         protected override IWindow CreateWindow(GraphicsSurfaceType preferredSurface) => new AndroidGameWindow(preferredSurface, Options.FriendlyGameName);
@@ -238,6 +296,21 @@ namespace osu.Framework.Android
         {
             if (disposing)
             {
+                if (OperatingSystem.IsAndroidVersionAtLeast(29) && thermalPowerManager != null && thermalListener != null)
+                {
+                    try
+                    {
+                        thermalPowerManager.RemoveThermalStatusListener(thermalListener);
+                    }
+                    catch
+                    {
+                    }
+
+                    thermalListener.Dispose();
+                    thermalListener = null;
+                    thermalPowerManager = null;
+                }
+
                 vsyncWaiter.Dispose();
             }
 

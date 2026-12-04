@@ -1272,6 +1272,20 @@ namespace osu.Framework.Platform
         {
         }
 
+        protected readonly Bindable<ThermalStatus> HostThermalStatus = new Bindable<ThermalStatus>(Platform.ThermalStatus.None);
+
+        /// <summary>
+        /// Current OS-reported device thermal state.
+        /// </summary>
+        public IBindable<ThermalStatus> ThermalStatus => HostThermalStatus;
+
+        protected readonly BindableBool HostLowPowerMode = new BindableBool();
+
+        /// <summary>
+        /// Whether the OS is currently in a battery-saver / low-power mode.
+        /// </summary>
+        public IBindable<bool> IsLowPowerMode => HostLowPowerMode;
+
         private IBindable<DisplayMode> currentDisplayMode;
 
         private Bindable<string> ignoredInputHandlers;

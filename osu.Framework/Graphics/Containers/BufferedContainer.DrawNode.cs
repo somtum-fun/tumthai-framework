@@ -26,6 +26,7 @@ namespace osu.Framework.Graphics.Containers
             protected new CompositeDrawableDrawNode Child => (CompositeDrawableDrawNode)base.Child;
 
             private bool drawOriginal;
+            private bool bypassBuffer;
             private ColourInfo effectColour;
             private BlendingParameters effectBlending;
             private EffectPlacement effectPlacement;
@@ -55,6 +56,7 @@ namespace osu.Framework.Graphics.Containers
                 effectPlacement = Source.EffectPlacement;
 
                 drawOriginal = Source.DrawOriginal;
+                bypassBuffer = Source.BypassBuffer;
                 blurSigma = Source.BlurSigma;
                 blurRadius = new Vector2I(Blur.KernelSize(blurSigma.X), Blur.KernelSize(blurSigma.Y));
                 blurRotation = Source.BlurRotation;
@@ -158,7 +160,9 @@ namespace osu.Framework.Graphics.Containers
                 set => Child.Children = value;
             }
 
-            public bool AddChildDrawNodes => RequiresRedraw;
+            protected override bool BypassBuffer => bypassBuffer;
+
+            public bool AddChildDrawNodes => bypassBuffer || RequiresRedraw;
 
             protected override void Dispose(bool isDisposing)
             {
