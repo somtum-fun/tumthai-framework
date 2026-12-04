@@ -50,6 +50,9 @@ namespace osu.Framework.Graphics.Sprites
 
                 base.Draw(renderer);
 
+                if (parts.Count == 0 || (DrawColourInfo.Colour.MaxAlpha <= 0 && DrawColourInfo.Blending.Source == BlendingType.SrcAlpha))
+                    return;
+
                 BindTextureShader(renderer);
 
                 var avgColour = (Color4)DrawColourInfo.Colour.AverageColour;

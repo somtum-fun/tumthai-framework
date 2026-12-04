@@ -28,7 +28,9 @@ mediump float computeGauss(in mediump float x, in mediump float sigma)
 
 lowp vec4 blur(int radius, highp vec2 direction, mediump vec2 texCoord, mediump vec2 texSize, mediump float sigma)
 {
-	mediump float factor = computeGauss(0.0, sigma);
+	mediump float invSigma = INV_SQRT_2PI / sigma;
+	mediump float invTwoSigmaSq = -0.5 / (sigma * sigma);
+	mediump float factor = invSigma;
 	mediump vec4 sum = texture(sampler2D(m_Texture, m_Sampler), texCoord) * factor;
 
 	mediump float totalFactor = factor;
@@ -36,7 +38,7 @@ lowp vec4 blur(int radius, highp vec2 direction, mediump vec2 texCoord, mediump 
 	for (int i = 2; i <= 200; i += 2)
 	{
 		mediump float x = float(i) - 0.5;
-		factor = computeGauss(x, sigma) * 2.0;
+		factor = invSigma * exp(x * x * invTwoSigmaSq) * 2.0;
 		totalFactor += 2.0 * factor;
 		sum += texture(sampler2D(m_Texture, m_Sampler), texCoord + direction * x / texSize) * factor;
 		sum += texture(sampler2D(m_Texture, m_Sampler), texCoord - direction * x / texSize) * factor;

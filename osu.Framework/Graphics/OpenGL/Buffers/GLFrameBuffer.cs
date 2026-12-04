@@ -79,8 +79,14 @@ namespace osu.Framework.Graphics.OpenGL.Buffers
 
                 size = value;
 
-                glTexture.Width = (int)Math.Ceiling(size.X);
-                glTexture.Height = (int)Math.Ceiling(size.Y);
+                int targetWidth = Math.Clamp((int)Math.Ceiling(size.X), 1, renderer.MaxTextureSize);
+                int targetHeight = Math.Clamp((int)Math.Ceiling(size.Y), 1, renderer.MaxTextureSize);
+
+                if (targetWidth == glTexture.Width && targetHeight == glTexture.Height)
+                    return;
+
+                glTexture.Width = targetWidth;
+                glTexture.Height = targetHeight;
                 glTexture.SetData(new TextureUpload());
                 glTexture.Upload();
             }

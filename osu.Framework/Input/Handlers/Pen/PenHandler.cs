@@ -76,7 +76,12 @@ namespace osu.Framework.Input.Handlers.Pen
             if (deviceType == TabletPenDeviceType.Direct)
                 enqueueInput(new TouchInput(new Input.Touch(TouchSource.PenTouch, position), pressed));
             else
+            {
+                // Torii: preserve the exact tap coordinates reported by SDL_PenTouchEvent before pressing/releasing
+                // so fast indirect pen taps register at the true contact point rather than the previous hover sample.
+                enqueueInput(new MousePositionAbsoluteInputFromPen { DeviceType = deviceType, Position = applySensitivity(position) });
                 enqueueInput(new MouseButtonInputFromPen(pressed) { DeviceType = deviceType });
+            }
         }
 
         private void handlePenButton(TabletPenButton button, bool pressed)

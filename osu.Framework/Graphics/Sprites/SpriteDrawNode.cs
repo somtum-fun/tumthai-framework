@@ -83,7 +83,15 @@ namespace osu.Framework.Graphics.Sprites
         {
             base.Draw(renderer);
 
-            if (Texture?.Available != true)
+            if (Texture?.Available != true || DrawRectangle.Width == 0 || DrawRectangle.Height == 0)
+                return;
+
+            // Torii: skip invisible alpha-0 sprites/boxes (e.g. AlwaysPresent hidden overlays) before binding shader/texture,
+            // EXCEPT when inside a masked container with a visible border (e.g. hollow Nub/checkbox outline which uses
+            // an Alpha=0 AlwaysPresent Box solely to trigger the shader's border pass).
+            if (DrawColourInfo.Colour.MaxAlpha <= 0
+                && DrawColourInfo.Blending.Source == BlendingType.SrcAlpha
+                && (!renderer.IsMaskingActive || renderer.CurrentMaskingInfo.BorderThickness <= 0))
                 return;
 
             BindTextureShader(renderer);
@@ -97,7 +105,7 @@ namespace osu.Framework.Graphics.Sprites
         {
             base.DrawOpaqueInterior(renderer);
 
-            if (Texture?.Available != true)
+            if (Texture?.Available != true || DrawRectangle.Width == 0 || DrawRectangle.Height == 0)
                 return;
 
             BindTextureShader(renderer);

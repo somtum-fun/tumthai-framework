@@ -117,7 +117,7 @@ namespace osu.Framework.Graphics.Containers
 
             private void drawEdgeEffect(IRenderer renderer)
             {
-                if (maskingInfo == null || edgeEffect.Type == EdgeEffectType.None || edgeEffect.Radius <= 0.0f || edgeEffect.Colour.Alpha <= 0)
+                if (maskingInfo == null || edgeEffect.Type == EdgeEffectType.None || edgeEffect.Radius <= 0.0f || edgeEffect.Colour.Alpha <= 0 || DrawColourInfo.Colour.MaxAlpha <= 0)
                     return;
 
                 RectangleF effectRect = maskingInfo.Value.MaskingRect.Inflate(edgeEffect.Radius).Offset(edgeEffect.Offset);
@@ -173,7 +173,7 @@ namespace osu.Framework.Graphics.Containers
                     return;
 
                 if (quadBatch == null && mayHaveOwnVertexBatch(sourceChildrenCount))
-                    quadBatch = renderer.CreateQuadBatch<TexturedVertex2D>(100, 1000);
+                    quadBatch = renderer.CreateQuadBatch<TexturedVertex2D>(512, 1000);
             }
 
             // Children will set their own blending parameters.

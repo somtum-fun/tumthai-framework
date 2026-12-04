@@ -39,8 +39,14 @@ namespace osu.Framework.Graphics.Veldrid.Buffers
 
                 size = value;
 
-                colourTarget.Width = (int)Math.Ceiling(size.X);
-                colourTarget.Height = (int)Math.Ceiling(size.Y);
+                int targetWidth = Math.Clamp((int)Math.Ceiling(size.X), 1, renderer.MaxTextureSize);
+                int targetHeight = Math.Clamp((int)Math.Ceiling(size.Y), 1, renderer.MaxTextureSize);
+
+                if (targetWidth == colourTarget.Width && targetHeight == colourTarget.Height)
+                    return;
+
+                colourTarget.Width = targetWidth;
+                colourTarget.Height = targetHeight;
                 colourTarget.SetData(new TextureUpload());
                 colourTarget.Upload();
 
