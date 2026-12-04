@@ -75,6 +75,10 @@ namespace osu.Framework.Configuration
         {
             base.PerformLoad();
 
+            // A config manager made with only some defaults (tests do this) has neither setting.
+            if (!ConfigStore.ContainsKey(FrameworkSetting.FrameSync) || !ConfigStore.ContainsKey(FrameworkSetting.FrameSyncUncapped))
+                return;
+
             if (Get<bool>(FrameworkSetting.FrameSyncUncapped) && Get<FrameSync>(FrameworkSetting.FrameSync) == Configuration.FrameSync.Unlimited)
                 SetValue(FrameworkSetting.FrameSync, Configuration.FrameSync.UnlimitedNoCap);
 
