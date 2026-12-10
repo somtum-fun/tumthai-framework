@@ -136,6 +136,8 @@ namespace osu.Framework.Audio
         /// </summary>
         public IBindable<double> OutputLatency => thread.OutputLatency;
 
+        private bool linuxLowLatencyAudio;
+
         /// <summary>
         /// Enables or disables low-latency Android AAudio output routed through a BASS decode mixer.
         /// Has no effect on non-Android platforms.
@@ -144,6 +146,51 @@ namespace osu.Framework.Audio
         /// <param name="preferredSampleRate">Optional preferred hardware sample rate in Hz (0 to auto-detect).</param>
         public void SetAndroidLowLatencyAudio(bool enabled, int preferredSampleRate = 0)
             => thread.ConfigureAndroidAAudio(enabled, preferredSampleRate);
+
+        /// <summary>
+        /// Enables or disables low-latency BASS buffering on Linux (128-sample period, ~5 ms total buffer)
+        /// for PipeWire / ALSA setups. Re-initialises the active BASS device immediately if already running.
+        /// </summary>
+        public void SetLinuxLowLatencyAudio(bool enabled)
+        {
+            if (RuntimeInfo.OS != RuntimeInfo.Platform.Linux)
+                return;
+
+            thread.Scheduler.Add(() =>
+            {
+                if (linuxLowLatencyAudio == enabled)
+                    return;
+
+                linuxLowLatencyAudio = enabled;
+
+                // Respect explicit env var override if the user set one.
+                if (int.TryParse(Environment.GetEnvironmentVariable("OSU_TEMP_TESTING_BASS_CONFIG_DEV_PERIOD"), out _))
+                    return;
+
+                if (enabled)
+                {
+                    Bass.Configure(ManagedBass.Configuration.DevicePeriod, -128);
+                    Bass.DeviceBufferLength = 1;
+                    Bass.UpdatePeriod = 2;
+                }
+                else
+                {
+                    Bass.Configure(ManagedBass.Configuration.DevicePeriod, 10);
+                    Bass.DeviceBufferLength = 10;
+                    Bass.UpdatePeriod = 5;
+                }
+
+                int currentDevice = Bass.CurrentDevice;
+                if (currentDevice > 0)
+                {
+                    // BASS_DEVICE_REINIT (128) applies new DevicePeriod / DeviceBufferLength without freeing loaded tracks.
+                    bool ok = Bass.Init(currentDevice, 48000, (DeviceInitFlags)128);
+                    Bass.GetInfo(out var info);
+                    Bass.GetDeviceInfo(0, out _);
+                    Logger.Log($"[LinuxAudio] Low-latency audio {(enabled ? "enabled" : "disabled")} (reinit={ok}, latency={info.Latency}ms, minBuf={info.MinBufferLength}ms).");
+                }
+            });
+        }
 
         /// <summary>
         /// If a global mixer is being used, this will be the BASS handle for it.
@@ -415,6 +462,11 @@ namespace osu.Framework.Audio
                 // See https://www.un4seen.com/doc/#bass/BASS_CONFIG_DEV_BUFFER.html
                 Bass.DeviceBufferLength = 1;
             }
+            else if (RuntimeInfo.OS == RuntimeInfo.Platform.Linux && linuxLowLatencyAudio)
+            {
+                Bass.Configure(ManagedBass.Configuration.DevicePeriod, -128);
+                Bass.DeviceBufferLength = 1;
+            }
             else
             {
                 // reduce latency to a known sane minimum.
@@ -422,7 +474,7 @@ namespace osu.Framework.Audio
             }
 
             // These two likely don't have any effect because we set StreamSystem.NoBuffer on audio streams.
-            Bass.UpdatePeriod = 5;
+            Bass.UpdatePeriod = RuntimeInfo.OS == RuntimeInfo.Platform.Linux && linuxLowLatencyAudio ? 2 : 5;
             Bass.PlaybackBufferLength = 100;
 
             // ensure there are no brief delays on audio operations (causing stream stalls etc.) after periods of silence.
