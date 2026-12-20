@@ -54,16 +54,25 @@ namespace osu.Framework.Allocation
         public Buffer? GetForRead(int timeout = DEFAULT_READ_TIMEOUT)
         {
             stopwatch.Restart();
+            var spin = new SpinWait();
 
             while (true)
             {
-                flip(ref readIndex);
+                // Avoid hammering Interlocked.Exchange on the shared flipIndex cache line while the writer has not yet published a new frame.
+                if (buffers[Volatile.Read(ref flipIndex)].LastUsage != UsageType.Read)
+                {
+                    flip(ref readIndex);
 
-                if (buffers[readIndex].LastUsage != UsageType.Read)
-                    break;
+                    if (buffers[readIndex].LastUsage != UsageType.Read)
+                        break;
+                }
 
                 if (timeout == 0 || stopwatch.ElapsedMilliseconds > timeout)
                     return null;
+
+                // Use PAUSE + Thread.Yield without ever falling back to Thread.Sleep(1) so latency stays sub-millisecond
+                // while preventing bus/HT-sibling starvation when DrawThread outpaces UpdateThread in Unlimited mode.
+                spin.SpinOnce(sleep1Threshold: -1);
             }
 
             Buffer usage = buffers[readIndex];

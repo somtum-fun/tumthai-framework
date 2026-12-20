@@ -488,6 +488,7 @@ namespace osu.Framework.Platform
         }
 
         private bool didRenderFrame;
+        private bool? lastAllowTearing;
 
         protected virtual void DrawFrame()
         {
@@ -502,10 +503,20 @@ namespace osu.Framework.Platform
             if (Window.WindowState == WindowState.Minimised)
                 return;
 
-            // Do *not* allow tearing when VRR enabled, not even in fullscreen via mechanisms like FifoRelaxed, to ensure we can pace
-            // the monitor's refresh cycle correctly.
+            // Do *not* allow tearing when VSync or VRR is enabled, not even in fullscreen via mechanisms like FifoRelaxed,
+            // to ensure we can pace the monitor's refresh cycle correctly.
+            // Allow tearing in both Fullscreen and Borderless when VSync is off so DXGI FlipDiscard can use
+            // DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING / Independent Flip instead of blocking on FrameLatencyWaitableObject
+            // at VBlank multiples in Unlimited mode.
             bool isVrr = frameSyncMode.Value == FrameSync.VSyncVRR;
-            Renderer.AllowTearing = windowMode.Value == WindowMode.Fullscreen && !isVrr;
+            bool isVSync = frameSyncMode.Value == FrameSync.VSync || isVrr;
+            bool desiredAllowTearing = (windowMode.Value == WindowMode.Fullscreen || windowMode.Value == WindowMode.Borderless) && !isVSync;
+
+            if (lastAllowTearing != desiredAllowTearing)
+            {
+                Renderer.AllowTearing = desiredAllowTearing;
+                lastAllowTearing = desiredAllowTearing;
+            }
 
             TripleBuffer<DrawNode>.Buffer buffer;
 
@@ -1416,6 +1427,14 @@ namespace osu.Framework.Platform
         /// </summary>
         private const int maximum_sane_fps = GameThread.DEFAULT_ACTIVE_HZ;
 
+        /// <summary>
+        /// Upper bound on <see cref="UpdateThread"/> in <see cref="FrameSync.UnlimitedNoCap"/> when
+        /// <see cref="FrameworkSetting.AllowDangerousUnlimitedNoCap"/> is off, preventing <c>UpdateThread</c>
+        /// from spinning at 25,000+ Hz generating discarded <c>DrawNode</c> subtrees and excess GC churn while
+        /// still allowing <c>DrawThread</c> to render up to 8,000 FPS.
+        /// </summary>
+        private const int maximum_safe_uncapped_update_hz = 8000;
+
         private void updateFrameSyncMode()
         {
             bool deferred = Renderer is DeferredRenderer || isDeferredRenderer(ResolvedRenderer);
@@ -1485,8 +1504,8 @@ namespace osu.Framework.Platform
 
                 case FrameSync.Unlimited:
                 case FrameSync.UnlimitedNoCap:
-                    drawLimiter = int.MaxValue;
-                    updateLimiter = int.MaxValue;
+                    drawLimiter = double.MaxValue;
+                    updateLimiter = double.MaxValue;
                     break;
             }
 
@@ -1496,10 +1515,14 @@ namespace osu.Framework.Platform
                     drawLimiter = Math.Min(maximum_sane_fps, drawLimiter);
 
                 // The draw thread waits on the triple buffer from the update thread (draw <= update),
-                // so UnlimitedNoCap must also uncap update unless a deferred renderer is in use
+                // so UnlimitedNoCap raises update above configuredHz unless a deferred renderer is in use
                 // (where uncapped update queues command buffers faster than the GPU drains them -> OOM).
+                // When AllowDangerousUnlimitedNoCap is off, bound update to 8000 Hz rather than int.MaxValue
+                // so UpdateThread does not spin at 25,000+ Hz generating discarded DrawNode trees and GC spikes.
                 if (frameSyncMode.Value != FrameSync.UnlimitedNoCap || deferred)
                     updateLimiter = configuredHz;
+                else
+                    updateLimiter = Math.Max(configuredHz, maximum_safe_uncapped_update_hz);
             }
 
             if (DrawFrameRateCap.Value > 0)

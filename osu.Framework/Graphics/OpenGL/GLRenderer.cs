@@ -60,6 +60,13 @@ namespace osu.Framework.Graphics.OpenGL
 
         private int backbufferFramebuffer;
 
+        private const int max_frames_in_flight = 2;
+        private const long fence_wait_timeout_ns = 50_000_000; // 50 ms safety cap
+
+        private readonly IntPtr[] frameFences = new IntPtr[max_frames_in_flight];
+        private int frameFenceIndex;
+        private bool supportsFenceSync;
+
         private readonly Dictionary<string, IGLUniformBuffer> boundUniformBuffers = new Dictionary<string, IGLUniformBuffer>();
         private bool? lastBlendingEnabledState;
         private int lastBoundVertexArray;
@@ -84,6 +91,11 @@ namespace osu.Framework.Graphics.OpenGL
             GL.Enable(EnableCap.Blend);
 
             string extensions = GetExtensions();
+
+            GL.GetInteger(GetPName.MajorVersion, out int majorVersion);
+            GL.GetInteger(GetPName.MinorVersion, out int minorVersion);
+            supportsFenceSync = (IsEmbedded ? majorVersion >= 3 : (majorVersion > 3 || (majorVersion == 3 && minorVersion >= 2)))
+                                || extensions.Contains(@"GL_ARB_sync");
 
             Logger.Log($@"GL Initialized
                         GL Version:                 {GL.GetString(StringName.Version)}
@@ -129,11 +141,88 @@ namespace osu.Framework.Graphics.OpenGL
 
         protected internal override void WaitUntilNextFrameReady()
         {
+            if (VerticalSync || !supportsFenceSync)
+                return;
+
+            IntPtr oldestFence = frameFences[frameFenceIndex];
+            if (oldestFence == IntPtr.Zero)
+                return;
+
+            try
+            {
+                MakeCurrent();
+                GL.ClientWaitSync(oldestFence, ClientWaitSyncFlags.SyncFlushCommandsBit, fence_wait_timeout_ns);
+                GL.DeleteSync(oldestFence);
+                frameFences[frameFenceIndex] = IntPtr.Zero;
+            }
+            catch
+            {
+                supportsFenceSync = false;
+                deleteAllFrameFences();
+            }
         }
 
         protected internal override void MakeCurrent() => openGLSurface.MakeCurrent(openGLSurface.WindowContext);
-        protected internal override void ClearCurrent() => openGLSurface.ClearCurrent();
-        protected internal override void SwapBuffers() => openGLSurface.SwapBuffers();
+
+        protected internal override void ClearCurrent()
+        {
+            deleteAllFrameFences();
+            openGLSurface.ClearCurrent();
+        }
+
+        protected internal override void SwapBuffers()
+        {
+            openGLSurface.SwapBuffers();
+
+            if (!VerticalSync && supportsFenceSync)
+            {
+                try
+                {
+                    if (frameFences[frameFenceIndex] != IntPtr.Zero)
+                    {
+                        GL.DeleteSync(frameFences[frameFenceIndex]);
+                        frameFences[frameFenceIndex] = IntPtr.Zero;
+                    }
+
+                    IntPtr fence = GL.FenceSync(SyncCondition.SyncGpuCommandsComplete, (WaitSyncFlags)0);
+                    if (fence != IntPtr.Zero)
+                    {
+                        frameFences[frameFenceIndex] = fence;
+                        frameFenceIndex = (frameFenceIndex + 1) % max_frames_in_flight;
+                    }
+                }
+                catch
+                {
+                    supportsFenceSync = false;
+                    deleteAllFrameFences();
+                }
+            }
+            else if (VerticalSync)
+            {
+                deleteAllFrameFences();
+            }
+        }
+
+        private void deleteAllFrameFences()
+        {
+            for (int i = 0; i < max_frames_in_flight; i++)
+            {
+                if (frameFences[i] == IntPtr.Zero)
+                    continue;
+
+                try
+                {
+                    GL.DeleteSync(frameFences[i]);
+                }
+                catch
+                {
+                }
+
+                frameFences[i] = IntPtr.Zero;
+            }
+
+            frameFenceIndex = 0;
+        }
         protected internal override void WaitUntilIdle() => GL.Finish();
 
         public bool BindVertexArray(int vaoId)

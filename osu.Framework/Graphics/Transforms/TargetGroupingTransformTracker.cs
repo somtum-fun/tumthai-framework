@@ -60,8 +60,13 @@ namespace osu.Framework.Graphics.Transforms
         [CanBeNull]
         private HashSet<string> appliedToEndReverts;
 
+        public bool HasPendingTransforms => transforms.Count > 0 || removalActions.Count > 0;
+
         public void UpdateTransforms(in double time, bool rewinding)
         {
+            if (transforms.Count == 0 && removalActions.Count == 0)
+                return;
+
             if (rewinding && !transformable.RemoveCompletedTransforms)
             {
                 resetLastAppliedCache();
