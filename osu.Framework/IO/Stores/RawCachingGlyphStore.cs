@@ -1,5 +1,6 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
+// Optimisation concept credited to Morasooma (https://github.com/morasooma/mosu) / GooGuTeam.
 
 using System;
 using System.Buffers;
@@ -8,6 +9,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using osu.Framework.Development;
 using osu.Framework.Extensions;
 using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Graphics.Textures;
@@ -37,6 +40,10 @@ namespace osu.Framework.IO.Stores
 
         private readonly Dictionary<int, PageInfo> pageLookup = new Dictionary<int, PageInfo>();
 
+        private bool isDisposed;
+
+        internal RawFontPageMemoryCache PageMemoryCache { get; set; } = RawFontPageMemoryCache.Shared;
+
         public RawCachingGlyphStore(ResourceStore<byte[]> store, string? assetName = null, IResourceStore<TextureUpload>? textureLoader = null)
             : base(store, assetName, textureLoader)
         {
@@ -51,11 +58,80 @@ namespace osu.Framework.IO.Stores
             // If necessary, a per-lookup-key (page number) locking mechanism could be implemented similar to TextureStore.
             lock (pageLookup)
             {
+                ObjectDisposedException.ThrowIf(isDisposed, this);
+
                 if (!pageLookup.TryGetValue(character.Page, out var pageInfo))
                     pageInfo = createCachedPageInfo(character.Page);
 
                 return createTextureUpload(character, pageInfo);
             }
+        }
+
+        /// <summary>
+        /// Pre-loads raw alpha font sheets referenced by <paramref name="characters"/> into <see cref="PageMemoryCache"/>
+        /// on a background thread without allocating GPU textures or atlas slots.
+        /// </summary>
+        internal int WarmupPagesForCharacters(ReadOnlySpan<char> characters, int remainingBudgetBytes, HashSet<string> warmedPageKeys, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (ThreadSafety.IsUpdateThread || CacheStorage == null || remainingBudgetBytes <= 0 || characters.IsEmpty)
+                return 0;
+
+            var font = Font;
+            if (font == null)
+                return 0;
+
+            long declaredMaxPageBytes = (long)font.Common.ScaleWidth * font.Common.ScaleHeight;
+            if (declaredMaxPageBytes <= 0 || declaredMaxPageBytes > remainingBudgetBytes)
+                return 0;
+
+            var neededPages = new HashSet<int>();
+
+            foreach (char ch in characters)
+            {
+                if (font.Characters.TryGetValue(ch, out var glyph))
+                    neededPages.Add(glyph.Page);
+            }
+
+            if (neededPages.Count == 0)
+                return 0;
+
+            int warmedBytes = 0;
+
+            lock (pageLookup)
+            {
+                ObjectDisposedException.ThrowIf(isDisposed, this);
+
+                foreach (int pageIndex in neededPages)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (declaredMaxPageBytes > remainingBudgetBytes - warmedBytes)
+                        break;
+
+                    if (!pageLookup.TryGetValue(pageIndex, out var pageInfo))
+                        pageInfo = createCachedPageInfo(pageIndex);
+
+                    int pageBytes = checked(pageInfo.Size.Width * pageInfo.Size.Height);
+                    if (!PageMemoryCache.AcceptsSize(pageBytes) || pageBytes > remainingBudgetBytes - warmedBytes || warmedPageKeys.Contains(pageInfo.Filename))
+                        continue;
+
+                    if (!PageMemoryCache.TryGet(pageInfo.Filename, out _))
+                    {
+                        using var stream = CacheStorage.GetStream(pageInfo.Filename);
+                        byte[] data = new byte[pageBytes];
+                        stream.ReadExactly(data);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        PageMemoryCache.GetOrStore(pageInfo.Filename, data);
+                    }
+
+                    warmedPageKeys.Add(pageInfo.Filename);
+                    warmedBytes += pageBytes;
+                }
+            }
+
+            return warmedBytes;
         }
 
         private PageInfo createCachedPageInfo(int page)
@@ -135,53 +211,93 @@ namespace osu.Framework.IO.Stores
             Debug.Assert(CacheStorage != null);
 
             int pageWidth = page.Size.Width;
+            int pageByteCount = checked(pageWidth * page.Size.Height);
 
-            int characterByteRegion = pageWidth * character.Height;
-            byte[] readBuffer = ArrayPool<byte>.Shared.Rent(characterByteRegion);
+            byte[]? rentedRegion = null;
+            int sourceYOffset = character.Y;
+
+            if (!PageMemoryCache.TryGet(page.Filename, out byte[]? alphaSource))
+            {
+                if (PageMemoryCache.AcceptsSize(pageByteCount))
+                {
+                    using var stream = CacheStorage.GetStream(page.Filename);
+                    byte[] fullPage = new byte[pageByteCount];
+                    stream.ReadExactly(fullPage);
+                    alphaSource = PageMemoryCache.GetOrStore(page.Filename, fullPage);
+                }
+                else
+                {
+                    if (!pageStreamHandles.TryGetValue(page.Filename, out var source))
+                        source = pageStreamHandles[page.Filename] = CacheStorage.GetStream(page.Filename);
+
+                    int clampedHeight = Math.Max(0, Math.Min(character.Height, page.Size.Height - character.Y));
+                    int characterByteRegion = checked(pageWidth * clampedHeight);
+                    alphaSource = rentedRegion = ArrayPool<byte>.Shared.Rent(characterByteRegion);
+
+                    if (characterByteRegion > 0)
+                    {
+                        source.Seek((long)pageWidth * character.Y, SeekOrigin.Begin);
+                        source.ReadExactly(rentedRegion.AsSpan(0, characterByteRegion));
+                    }
+
+                    sourceYOffset = 0;
+                }
+            }
 
             try
             {
                 var image = new Image<Rgba32>(SixLabors.ImageSharp.Configuration.Default, character.Width, character.Height);
 
-                if (!pageStreamHandles.TryGetValue(page.Filename, out var source))
-                    source = pageStreamHandles[page.Filename] = CacheStorage.GetStream(page.Filename);
-
-                // consider to use System.IO.RandomAccess in .NET 6
-                source.Seek(pageWidth * character.Y, SeekOrigin.Begin);
-                source.ReadExactly(readBuffer.AsSpan(0, characterByteRegion));
-
-                // the spritesheet may have unused pixels trimmed
-                int readableHeight = Math.Min(character.Height, page.Size.Height - character.Y);
-                int readableWidth = Math.Min(character.Width, pageWidth - character.X);
-
-                for (int y = 0; y < character.Height; y++)
+                try
                 {
-                    var pixelRowMemory = image.DangerousGetPixelRowMemory(y);
-                    var span = pixelRowMemory.Span;
-                    int readOffset = y * pageWidth + character.X;
+                    // the spritesheet may have unused pixels trimmed
+                    int readableHeight = Math.Min(character.Height, page.Size.Height - character.Y);
+                    int readableWidth = Math.Min(character.Width, pageWidth - character.X);
 
-                    for (int x = 0; x < character.Width; x++)
+                    for (int y = 0; y < character.Height; y++)
                     {
-                        span[x] = new Rgba32(255, 255, 255, x < readableWidth && y < readableHeight ? readBuffer[readOffset + x] : (byte)0);
-                    }
-                }
+                        var pixelRowMemory = image.DangerousGetPixelRowMemory(y);
+                        var span = pixelRowMemory.Span;
+                        int readOffset = (y + sourceYOffset) * pageWidth + character.X;
 
-                return new TextureUpload(image);
+                        for (int x = 0; x < character.Width; x++)
+                        {
+                            span[x] = new Rgba32(255, 255, 255, x < readableWidth && y < readableHeight ? alphaSource[readOffset + x] : (byte)0);
+                        }
+                    }
+
+                    return new TextureUpload(image);
+                }
+                catch
+                {
+                    image.Dispose();
+                    throw;
+                }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(readBuffer);
+                if (rentedRegion != null)
+                    ArrayPool<byte>.Shared.Return(rentedRegion);
             }
         }
 
         protected override void Dispose(bool disposing)
         {
-            base.Dispose(disposing);
-
-            if (pageStreamHandles.IsNotNull())
+            lock (pageLookup)
             {
-                foreach (var h in pageStreamHandles)
-                    h.Value.Dispose();
+                if (isDisposed)
+                    return;
+
+                isDisposed = true;
+                base.Dispose(disposing);
+
+                if (pageStreamHandles.IsNotNull())
+                {
+                    foreach (var h in pageStreamHandles)
+                        h.Value.Dispose();
+
+                    pageStreamHandles.Clear();
+                }
             }
         }
 

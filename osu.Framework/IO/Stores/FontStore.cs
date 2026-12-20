@@ -1,5 +1,6 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
+// Optimisation concept credited to Morasooma (https://github.com/morasooma/mosu) / GooGuTeam.
 
 #nullable disable
 
@@ -7,7 +8,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
+using osu.Framework.Development;
 using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Graphics.Rendering;
 using osu.Framework.Graphics.Textures;
@@ -170,5 +173,73 @@ namespace osu.Framework.IO.Stores
         }
 
         public Task<ITexturedCharacterGlyph> GetAsync(string fontName, char character) => Task.Run(() => Get(fontName, character));
+
+        /// <summary>
+        /// Pre-warms raw decompressed font pages in memory for the specified <paramref name="fontNames"/> and <paramref name="characters"/>
+        /// up to <paramref name="maxBudgetBytes"/>. Must be called off the update thread (no-op on the update thread).
+        /// </summary>
+        public int WarmupGlyphPages(IEnumerable<string> fontNames, string characters, int maxBudgetBytes, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (ThreadSafety.IsUpdateThread || maxBudgetBytes <= 0 || fontNames == null || string.IsNullOrEmpty(characters))
+                return 0;
+
+            var targetNames = new List<string>();
+            var uniqueNames = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (string fontName in fontNames)
+            {
+                if (!string.IsNullOrEmpty(fontName) && uniqueNames.Add(fontName))
+                    targetNames.Add(fontName);
+            }
+
+            if (targetNames.Count == 0)
+                return 0;
+
+            var warmedKeys = new HashSet<string>(StringComparer.Ordinal);
+            return warmupGlyphPagesInternal(targetNames, characters, maxBudgetBytes, warmedKeys, cancellationToken);
+        }
+
+        private int warmupGlyphPagesInternal(List<string> targetNames, string characters, int remainingBytes, HashSet<string> warmedKeys, CancellationToken cancellationToken)
+        {
+            if (remainingBytes <= 0)
+                return 0;
+
+            childStoreLoadTasks?.WaitAsync(cancellationToken).GetAwaiter().GetResult();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            int warmedBytes = 0;
+
+            foreach (string fontName in targetNames)
+            {
+                foreach (var store in glyphStores)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (store is not RawCachingGlyphStore rawStore || !string.Equals(store.FontName, fontName, StringComparison.Ordinal))
+                        continue;
+
+                    try
+                    {
+                        warmedBytes += rawStore.WarmupPagesForCharacters(characters.AsSpan(), remainingBytes - warmedBytes, warmedKeys, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException && ex is not ObjectDisposedException)
+                    {
+                        Logger.Error(ex, $"Failed to pre-warm glyph pages for font {fontName}.");
+                    }
+                }
+            }
+
+            foreach (var nested in nestedFontStores)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (nested is FontStore childFontStore && remainingBytes > warmedBytes)
+                    warmedBytes += childFontStore.warmupGlyphPagesInternal(targetNames, characters, remainingBytes - warmedBytes, warmedKeys, cancellationToken);
+            }
+
+            return warmedBytes;
+        }
     }
 }

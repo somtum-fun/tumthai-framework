@@ -49,6 +49,11 @@ Keep changes easy to carry across ppy merges: small, focused commits, and existi
 
 **This is not ppy's repository.** Bugs in this fork are reported here, not to ppy/osu-framework. ppy closes contributions made with AI and isn't responsible for this fork; see [their contributing guide](https://github.com/ppy/osu-framework/blob/master/CONTRIBUTING.md).
 
+## Credits
+
+- [osu!framework](https://github.com/ppy/osu-framework) by [ppy](https://github.com/ppy) and the osu!framework contributors.
+- [torii-framework](https://github.com/ShikkesoraSIM/torii-framework) and [mosu](https://github.com/morasooma/mosu) (Morasooma / GooGuTeam) for rendering, scene-graph and glyph-caching performance research and optimisation ideas.
+
 ## Licence
 
 Like osu!framework, this fork is under the [MIT licence](LICENCE): do what you like, as long as you keep the copyright and licence notice ([tl;dr](https://tldrlegal.com/license/mit-license)). osu!framework is by ppy Pty Ltd and its contributors.

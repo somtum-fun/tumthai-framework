@@ -1,5 +1,6 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
+// Optimisation concept credited to Morasooma (https://github.com/morasooma/mosu) / GooGuTeam.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -286,6 +287,122 @@ namespace osu.Framework.Graphics.Rendering
             mat.Row3.Y = mat.Row2.Y;
             mat.Row2.Y = 0;
             renderer.PushProjectionMatrix(mat * renderer.ProjectionMatrix);
+        }
+
+        private const int default_ring_segments = 16;
+
+        private static readonly (Vector2 Direction, Vector2 OuterBoundary)[] default_ring_unit_table = buildRingUnitTable(default_ring_segments);
+
+        private static (Vector2 Direction, Vector2 OuterBoundary)[] buildRingUnitTable(int segments)
+        {
+            var table = new (Vector2 Direction, Vector2 OuterBoundary)[segments];
+
+            for (int i = 0; i < segments; i++)
+            {
+                // Stagger angles by half a step so the 45-degree quad corners are chamfered (minimum corner chord radius ~1.18 at 16 segments)
+                // while side edges remain flush with the unit square [0, 1].
+                float angle = MathF.Tau * (i + 0.5f) / segments;
+                float cos = MathF.Cos(angle);
+                float sin = MathF.Sin(angle);
+                float boundaryScale = 0.5f / MathF.Max(MathF.Abs(cos), MathF.Abs(sin));
+
+                table[i] = (
+                    new Vector2(cos, sin),
+                    new Vector2(0.5f + boundaryScale * cos, 0.5f + boundaryScale * sin));
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// Draws a hollow ring texture as an annular multi-quad band on the default quad batch,
+        /// skipping transparent interior and corner pixels without changing texture, shader, or batch state.
+        /// </summary>
+        /// <param name="renderer">The renderer to draw with.</param>
+        /// <param name="texture">The ring texture to draw.</param>
+        /// <param name="vertexQuad">The screen-space quad bounds.</param>
+        /// <param name="drawColour">The draw colour (interpolated per vertex across the unit quad).</param>
+        /// <param name="innerRadiusRatio">Inner inscribed polygon radius as a fraction of half-width (0..1). Must sit strictly inside the texture's transparent core.</param>
+        /// <param name="segments">Number of ring segments (defaults to 16, using a precomputed zero-trig table).</param>
+        /// <param name="textureCoords">Optional sub-rectangle of display pixel coordinates.</param>
+        /// <param name="vertexAction">Optional override action receiving emitted vertices; defaults to the active quad batch.</param>
+        public static void DrawAnnularQuadRing(this IRenderer renderer, Texture texture, Quad vertexQuad, ColourInfo drawColour, float innerRadiusRatio = 0.78f,
+                                               int segments = default_ring_segments, RectangleF? textureCoords = null, Action<TexturedVertex2D>? vertexAction = null)
+        {
+            if (segments < 4 || innerRadiusRatio <= 0 || innerRadiusRatio >= 1)
+            {
+                renderer.DrawQuad(texture, vertexQuad, drawColour, vertexAction: vertexAction, textureCoords: textureCoords);
+                return;
+            }
+
+            ObjectDisposedException.ThrowIf(!texture.Available, texture);
+
+            if (!renderer.BindTexture(texture))
+                return;
+
+            RectangleF texRect = texture.GetTextureRect();
+
+            if (texture.IsAtlasTexture && (renderer.CurrentWrapModeS == WrapMode.ClampToEdge || renderer.CurrentWrapModeT == WrapMode.ClampToEdge))
+            {
+                Vector2 inflationVector = Vector2.Zero;
+                const int mipmap_padding_requirement = (1 << IRenderer.MAX_MIPMAP_LEVELS) / 2;
+
+                if (renderer.CurrentWrapModeS == WrapMode.ClampToEdge)
+                    inflationVector.X = mipmap_padding_requirement / (float)texture.NativeTexture.Width;
+                if (renderer.CurrentWrapModeT == WrapMode.ClampToEdge)
+                    inflationVector.Y = mipmap_padding_requirement / (float)texture.NativeTexture.Height;
+
+                texRect = texRect.Inflate(inflationVector);
+            }
+
+            RectangleF coordRect = texture.GetTextureRect(textureCoords);
+            Vector4 clampBounds = new Vector4(texRect.Left, texRect.Top, texRect.Right, texRect.Bottom);
+            Action<TexturedVertex2D> addVertex = vertexAction ?? renderer.DefaultQuadBatch.AddAction;
+
+            Vector2 origin = vertexQuad.TopLeft;
+            Vector2 axisX = vertexQuad.TopRight - origin;
+            Vector2 axisY = vertexQuad.BottomLeft - origin;
+            float quadCross = MathF.Abs(axisX.X * axisY.Y - axisX.Y * axisY.X);
+
+            var table = segments == default_ring_segments ? default_ring_unit_table : buildRingUnitTable(segments);
+            float halfInner = 0.5f * innerRadiusRatio;
+            float totalUnitArea = 0f;
+
+            for (int i = 0; i < segments; i++)
+            {
+                var cur = table[i];
+                var next = table[(i + 1) % segments];
+
+                Vector2 inner0 = new Vector2(0.5f + halfInner * cur.Direction.X, 0.5f + halfInner * cur.Direction.Y);
+                Vector2 inner1 = new Vector2(0.5f + halfInner * next.Direction.X, 0.5f + halfInner * next.Direction.Y);
+                Vector2 outer1 = next.OuterBoundary;
+                Vector2 outer0 = cur.OuterBoundary;
+
+                // Perimeter order (inner0 -> inner1 -> outer1 -> outer0) matches VeldridIndexBuffer/GLQuadBuffer (0,1,3) + (2,3,1) winding.
+                addVertex(buildVertex(inner0));
+                addVertex(buildVertex(inner1));
+                addVertex(buildVertex(outer1));
+                addVertex(buildVertex(outer0));
+
+                Vector2 d1 = inner1 - inner0;
+                Vector2 d2 = outer0 - inner0;
+                Vector2 d3 = outer0 - outer1;
+                Vector2 d4 = inner1 - outer1;
+                totalUnitArea += 0.5f * (MathF.Abs(d1.X * d2.Y - d1.Y * d2.X) + MathF.Abs(d3.X * d4.Y - d3.Y * d4.X));
+            }
+
+            long pixelArea = (long)(totalUnitArea * quadCross);
+            if (pixelArea > 0)
+                FrameStatistics.Add(StatisticsCounterType.Pixels, pixelArea);
+
+            TexturedVertex2D buildVertex(Vector2 unit) => new TexturedVertex2D(renderer)
+            {
+                Position = origin + unit.X * axisX + unit.Y * axisY,
+                TexturePosition = new Vector2(coordRect.Left + unit.X * coordRect.Width, coordRect.Top + unit.Y * coordRect.Height),
+                TextureRect = clampBounds,
+                BlendRange = Vector2.Zero,
+                Colour = drawColour.Interpolate(unit).SRGB,
+            };
         }
 
         /// <summary>

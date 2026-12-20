@@ -1,5 +1,6 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
+// Optimisation concept credited to Morasooma (https://github.com/morasooma/mosu) / GooGuTeam.
 
 #nullable disable
 
@@ -503,6 +504,7 @@ namespace osu.Framework.Graphics.Containers
                     return false;
 
                 internalChildren.RemoveAt(index);
+                NotifyChildLifetimeChanged();
 
                 if (drawable.IsAlive)
                 {
@@ -560,6 +562,7 @@ namespace osu.Framework.Graphics.Containers
 
             internalChildren.Clear();
             aliveInternalChildren.Clear();
+            NotifyChildLifetimeChanged();
             RequestsNonPositionalInputSubTree = RequestsNonPositionalInput;
             RequestsPositionalInputSubTree = RequestsPositionalInput;
 
@@ -607,6 +610,7 @@ namespace osu.Framework.Graphics.Containers
             }
 
             internalChildren.Add(drawable);
+            NotifyChildLifetimeChanged();
 
             if (AutoSizeAxes != Axes.None)
                 Invalidate(Invalidation.RequiredParentSizeToFit, InvalidationSource.Child);
@@ -713,6 +717,18 @@ namespace osu.Framework.Graphics.Containers
             return true;
         }
 
+        private volatile bool hasUnboundedAliveChildren;
+        private volatile bool childrenLifeReclassifyPending = true;
+
+        /// <summary>
+        /// Invalidates cached static child-lifetime state whenever direct children or their lifetime bounds mutate.
+        /// </summary>
+        internal void NotifyChildLifetimeChanged()
+        {
+            hasUnboundedAliveChildren = false;
+            childrenLifeReclassifyPending = true;
+        }
+
         /// <summary>
         /// Checks whether the alive state of any child has changed and processes it. This will add or remove
         /// children from <see cref="aliveInternalChildren"/> depending on their alive states.
@@ -721,7 +737,12 @@ namespace osu.Framework.Graphics.Containers
         /// <returns>Whether any child's alive state has changed.</returns>
         protected virtual bool CheckChildrenLife()
         {
+            if (hasUnboundedAliveChildren)
+                return false;
+
             bool anyAliveChanged = false;
+            bool shouldClassify = childrenLifeReclassifyPending;
+            childrenLifeReclassifyPending = false;
 
             for (int i = 0; i < internalChildren.Count; i++)
             {
@@ -734,6 +755,28 @@ namespace osu.Framework.Graphics.Containers
             }
 
             FrameStatistics.Add(StatisticsCounterType.CCL, internalChildren.Count);
+
+            if (shouldClassify && !childrenLifeReclassifyPending)
+            {
+                bool allUnboundedAlive = true;
+
+                for (int i = 0; i < internalChildren.Count; i++)
+                {
+                    Drawable child = internalChildren[i];
+
+                    if (!child.IsAlive
+                        || child.Parent != this
+                        || !child.HasStandardLifetime
+                        || child.LifetimeStart != double.MinValue
+                        || child.LifetimeEnd != double.MaxValue)
+                    {
+                        allUnboundedAlive = false;
+                        break;
+                    }
+                }
+
+                hasUnboundedAliveChildren = allUnboundedAlive;
+            }
 
             return anyAliveChanged;
         }
@@ -818,6 +861,7 @@ namespace osu.Framework.Graphics.Containers
 
             aliveInternalChildren.Add(child);
             child.IsAlive = true;
+            NotifyChildLifetimeChanged();
 
             ChildBecameAlive?.Invoke(child);
 
@@ -842,6 +886,7 @@ namespace osu.Framework.Graphics.Containers
             {
                 aliveInternalChildren.Remove(child);
                 child.IsAlive = false;
+                NotifyChildLifetimeChanged();
 
                 ChildDied?.Invoke(child);
             }

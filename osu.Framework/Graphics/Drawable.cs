@@ -1,5 +1,6 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
+// Optimisation concept credited to Morasooma (https://github.com/morasooma/mosu) / GooGuTeam.
 
 #nullable disable
 
@@ -267,6 +268,7 @@ namespace osu.Framework.Graphics
 
             // Cache eagerly during load to hopefully defer the reflection overhead to an async pathway.
             getUnbindAction();
+            _ = HasStandardLifetime;
 
             UpdateClock(clock);
 
@@ -1431,6 +1433,23 @@ namespace osu.Framework.Graphics
         /// </summary>
         public bool ProcessCustomClock = true;
 
+        private static readonly ConcurrentDictionary<Type, bool> standard_lifetime_types = new ConcurrentDictionary<Type, bool>();
+
+        private bool? hasStandardLifetime;
+
+        /// <summary>
+        /// Whether this drawable uses the base <see cref="Drawable"/> implementations of <see cref="ShouldBeAlive"/>,
+        /// <see cref="LifetimeStart"/>, and <see cref="LifetimeEnd"/> without overriding their getters.
+        /// </summary>
+        internal bool HasStandardLifetime => hasStandardLifetime ??= standard_lifetime_types.GetOrAdd(GetType(), static type =>
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            return type.GetProperty(nameof(ShouldBeAlive), flags)?.GetMethod?.DeclaringType == typeof(Drawable)
+                   && type.GetProperty(nameof(LifetimeStart), flags)?.GetMethod?.DeclaringType == typeof(Drawable)
+                   && type.GetProperty(nameof(LifetimeEnd), flags)?.GetMethod?.DeclaringType == typeof(Drawable);
+        });
+
         private double lifetimeStart = double.MinValue;
         private double lifetimeEnd = double.MaxValue;
 
@@ -1450,6 +1469,7 @@ namespace osu.Framework.Graphics
                 if (lifetimeStart == value) return;
 
                 lifetimeStart = value;
+                Parent?.NotifyChildLifetimeChanged();
                 LifetimeChanged?.Invoke(this);
             }
         }
@@ -1465,6 +1485,7 @@ namespace osu.Framework.Graphics
                 if (lifetimeEnd == value) return;
 
                 lifetimeEnd = value;
+                Parent?.NotifyChildLifetimeChanged();
                 LifetimeChanged?.Invoke(this);
             }
         }
