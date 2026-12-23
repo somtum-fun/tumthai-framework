@@ -68,6 +68,11 @@ namespace osu.Framework.Graphics.Rendering
         ulong FrameIndex { get; }
 
         /// <summary>
+        /// Human-readable GPU adapter / GL renderer string reported by the active graphics driver, or empty when unavailable.
+        /// </summary>
+        string GpuAdapterDescription => string.Empty;
+
+        /// <summary>
         /// The maximum allowed texture size.
         /// </summary>
         int MaxTextureSize { get; }

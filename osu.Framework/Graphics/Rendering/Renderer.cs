@@ -59,6 +59,8 @@ namespace osu.Framework.Graphics.Rendering
 
         public ulong FrameIndex { get; private set; }
 
+        public virtual string GpuAdapterDescription => string.Empty;
+
         public ref readonly MaskingInfo CurrentMaskingInfo => ref currentMaskingInfo;
 
         public RectangleI Viewport { get; private set; }

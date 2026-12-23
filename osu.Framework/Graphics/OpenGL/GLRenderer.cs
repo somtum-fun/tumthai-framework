@@ -58,6 +58,10 @@ namespace osu.Framework.Graphics.OpenGL
         /// </summary>
         public bool IsEmbedded { get; private set; }
 
+        public override string GpuAdapterDescription => gpuAdapterDescription;
+
+        private string gpuAdapterDescription = string.Empty;
+
         private int backbufferFramebuffer;
 
         private const int max_frames_in_flight = 2;
@@ -97,9 +101,11 @@ namespace osu.Framework.Graphics.OpenGL
             supportsFenceSync = (IsEmbedded ? majorVersion >= 3 : (majorVersion > 3 || (majorVersion == 3 && minorVersion >= 2)))
                                 || extensions.Contains(@"GL_ARB_sync");
 
+            gpuAdapterDescription = GL.GetString(StringName.Renderer) ?? string.Empty;
+
             Logger.Log($@"GL Initialized
                         GL Version:                 {GL.GetString(StringName.Version)}
-                        GL Renderer:                {GL.GetString(StringName.Renderer)}
+                        GL Renderer:                {gpuAdapterDescription}
                         GL Shader Language version: {GL.GetString(StringName.ShadingLanguageVersion)}
                         GL Vendor:                  {GL.GetString(StringName.Vendor)}
                         GL Extensions:              {extensions}");

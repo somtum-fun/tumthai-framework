@@ -61,6 +61,9 @@ namespace osu.Framework.Graphics.Veldrid
         public GraphicsSurfaceType SurfaceType
             => veldridDevice.SurfaceType;
 
+        public override string GpuAdapterDescription
+            => veldridDevice?.Device.DeviceName ?? string.Empty;
+
         private readonly List<IVeldridUniformBuffer> uniformBufferResetList = new List<IVeldridUniformBuffer>();
         private int resetGeneration;
         internal int ResetGeneration => resetGeneration;
