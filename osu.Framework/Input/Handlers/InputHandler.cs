@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.TypeExtensions;
@@ -59,7 +60,32 @@ namespace osu.Framework.Input.Handlers
 
         protected ConcurrentQueue<IInput> PendingInputs = new ConcurrentQueue<IInput>();
 
-        private readonly Lock pendingInputsRetrievalLock = new Lock();
+        private readonly Queue<TimestampedInput> timestampedPendingInputs = new Queue<TimestampedInput>();
+
+        private long lastEnqueuedTimestamp;
+
+        private readonly Lock pendingInputsLock = new Lock();
+
+        /// <summary>
+        /// Enqueue an input along with its capture <see cref="Stopwatch"/> timestamp.
+        /// </summary>
+        /// <param name="input">The input to enqueue.</param>
+        /// <param name="timestamp">A monotonic <see cref="Stopwatch"/> timestamp, or 0 to stamp receipt time.</param>
+        /// <param name="enforceMonotonic">Whether to clamp <paramref name="timestamp"/> to be non-decreasing per handler.</param>
+        protected void EnqueueInput(IInput input, long timestamp = 0, bool enforceMonotonic = true)
+        {
+            if (timestamp <= 0)
+                timestamp = Stopwatch.GetTimestamp();
+
+            // Clamp and enqueue in one operation so concurrent producers cannot reverse the order.
+            lock (pendingInputsLock)
+            {
+                if (enforceMonotonic)
+                    timestamp = lastEnqueuedTimestamp = Math.Max(timestamp, lastEnqueuedTimestamp);
+
+                timestampedPendingInputs.Enqueue(new TimestampedInput(input, timestamp));
+            }
+        }
 
         /// <summary>
         /// Add all pending states since the last call to this method to a provided list.
@@ -67,10 +93,28 @@ namespace osu.Framework.Input.Handlers
         /// <param name="inputs">The list for pending inputs to be added to.</param>
         public virtual void CollectPendingInputs(List<IInput> inputs)
         {
-            lock (pendingInputsRetrievalLock)
+            lock (pendingInputsLock)
             {
+                while (timestampedPendingInputs.TryDequeue(out var timestamped))
+                    inputs.Add(timestamped.Input);
+
                 while (PendingInputs.TryDequeue(out IInput s))
                     inputs.Add(s);
+            }
+        }
+
+        internal void CollectPendingTimestampedInputs(List<TimestampedInput> inputs, List<IInput> scratchInputs, long fallbackTimestamp)
+        {
+            lock (pendingInputsLock)
+            {
+                while (timestampedPendingInputs.TryDequeue(out var timestamped))
+                    inputs.Add(timestamped);
+
+                scratchInputs.Clear();
+                CollectPendingInputs(scratchInputs);
+
+                for (int i = 0; i < scratchInputs.Count; i++)
+                    inputs.Add(new TimestampedInput(scratchInputs[i], fallbackTimestamp));
             }
         }
 
@@ -127,4 +171,6 @@ namespace osu.Framework.Input.Handlers
 
         #endregion
     }
+
+    internal readonly record struct TimestampedInput(IInput Input, long Timestamp);
 }

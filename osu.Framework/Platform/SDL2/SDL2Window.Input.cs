@@ -194,6 +194,8 @@ namespace osu.Framework.Platform.SDL2
 
         #region SDL Event Handling
 
+        public long CurrentEventTimestamp => 0;
+
         private void handleDropEvent(SDL_DropEvent evtDrop)
         {
             switch (evtDrop.type)

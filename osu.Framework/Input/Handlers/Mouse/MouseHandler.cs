@@ -219,7 +219,7 @@ namespace osu.Framework.Input.Handlers.Mouse
 
         private void enqueueInput(IInput input)
         {
-            PendingInputs.Enqueue(input);
+            EnqueueInput(input, window?.CurrentEventTimestamp ?? 0);
             FrameStatistics.Increment(StatisticsCounterType.MouseEvents);
             statistic_total_events.Value++;
         }

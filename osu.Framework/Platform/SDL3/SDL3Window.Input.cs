@@ -235,6 +235,54 @@ namespace osu.Framework.Platform.SDL3
 
         #region SDL Event Handling
 
+        [ThreadStatic]
+        private static long currentEventTimestamp;
+
+        public long CurrentEventTimestamp => currentEventTimestamp;
+
+        private bool shouldUseSdlMouseTimestamp() =>
+            RuntimeInfo.OS != RuntimeInfo.Platform.Windows
+            || (SDLWindowHandle != null && SDL_GetWindowRelativeMouseMode(SDLWindowHandle));
+
+        private EventTimestampScope pushEventTimestamp(ulong eventTimestampNs, bool allowSdlTimestamp = true)
+            => new EventTimestampScope(convertSDLTimestamp(eventTimestampNs, allowSdlTimestamp));
+
+        private static long convertSDLTimestamp(ulong eventTimestampNs, bool allowSdlTimestamp)
+        {
+            long nowTicks = Stopwatch.GetTimestamp();
+
+            if (!allowSdlTimestamp || eventTimestampNs == 0)
+                return nowTicks;
+
+            ulong nowNs = SDL_GetTicksNS();
+
+            if (eventTimestampNs > nowNs)
+                return nowTicks;
+
+            ulong ageNs = nowNs - eventTimestampNs;
+
+            // Guard against stale or uncalibrated platform timestamps (> 5 seconds old).
+            if (ageNs > 5_000_000_000UL)
+                return nowTicks;
+
+            long ageTicks = (long)Math.Round(ageNs * ((double)Stopwatch.Frequency / 1_000_000_000.0));
+            long timestamp = nowTicks - ageTicks;
+            return timestamp > 0 ? timestamp : nowTicks;
+        }
+
+        private readonly ref struct EventTimestampScope
+        {
+            private readonly long previousTimestamp;
+
+            public EventTimestampScope(long timestamp)
+            {
+                previousTimestamp = currentEventTimestamp;
+                currentEventTimestamp = timestamp;
+            }
+
+            public void Dispose() => currentEventTimestamp = previousTimestamp;
+        }
+
         private void handleDropEvent(SDL_DropEvent evtDrop)
         {
             switch (evtDrop.type)
@@ -277,6 +325,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handleTouchFingerEvent(SDL_TouchFingerEvent evtTfinger)
         {
+            using var _ = pushEventTimestamp(evtTfinger.timestamp);
+
             var existingSource = getTouchSource(evtTfinger.fingerID);
 
             if (evtTfinger.type == SDL_EventType.SDL_EVENT_FINGER_DOWN)
@@ -335,6 +385,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handleControllerButtonEvent(SDL_GamepadButtonEvent evtCbutton)
         {
+            using var _ = pushEventTimestamp(evtCbutton.timestamp);
+
             var button = evtCbutton.Button.ToJoystickButton();
 
             switch (evtCbutton.type)
@@ -349,8 +401,12 @@ namespace osu.Framework.Platform.SDL3
             }
         }
 
-        private void handleControllerAxisEvent(SDL_GamepadAxisEvent evtCaxis) =>
+        private void handleControllerAxisEvent(SDL_GamepadAxisEvent evtCaxis)
+        {
+            using var _ = pushEventTimestamp(evtCaxis.timestamp);
+
             enqueueJoystickAxisInput(evtCaxis.Axis.ToJoystickAxisSource(), evtCaxis.value);
+        }
 
         private void addJoystick(SDL_JoystickID instanceID)
         {
@@ -415,6 +471,8 @@ namespace osu.Framework.Platform.SDL3
             if (controllers.TryGetValue(evtJbutton.which, out var state) && state.IsJoystickButtonBound(evtJbutton.button))
                 return;
 
+            using var _ = pushEventTimestamp(evtJbutton.timestamp);
+
             var button = JoystickButton.FirstButton + evtJbutton.button;
 
             switch (evtJbutton.type)
@@ -445,6 +503,8 @@ namespace osu.Framework.Platform.SDL3
             if (controllers.TryGetValue(evtJaxis.which, out var state) && state.IsJoystickAxisBound(evtJaxis.axis))
                 return;
 
+            using var _ = pushEventTimestamp(evtJaxis.timestamp);
+
             enqueueJoystickAxisInput(JoystickAxisSource.Axis1 + evtJaxis.axis, evtJaxis.axis);
         }
 
@@ -453,6 +513,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handleMouseWheelEvent(SDL_MouseWheelEvent evtWheel)
         {
+            using var _ = pushEventTimestamp(evtWheel.timestamp, shouldUseSdlMouseTimestamp());
+
             bool isPrecise(float f) => f % 1 != 0;
 
             bool precise;
@@ -473,6 +535,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handleMouseButtonEvent(SDL_MouseButtonEvent evtButton)
         {
+            using var _ = pushEventTimestamp(evtButton.timestamp, shouldUseSdlMouseTimestamp());
+
             MouseButton button = mouseButtonFromEvent(evtButton.Button);
             SDL_MouseButtonFlags mask = SDL_BUTTON(evtButton.Button);
             Debug.Assert(Enum.IsDefined(mask));
@@ -493,6 +557,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handleMouseMotionEvent(SDL_MouseMotionEvent evtMotion)
         {
+            using var _ = pushEventTimestamp(evtMotion.timestamp, shouldUseSdlMouseTimestamp());
+
             if (!SDL_GetWindowRelativeMouseMode(SDLWindowHandle))
                 MouseMove?.Invoke(new Vector2(evtMotion.x * Scale, evtMotion.y * Scale));
             else
@@ -515,6 +581,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handleKeyboardEvent(SDL_KeyboardEvent evtKey)
         {
+            using var _ = pushEventTimestamp(evtKey.timestamp);
+
             Key key = evtKey.ToKey();
 
             if (key == Key.Unknown)
@@ -556,6 +624,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handlePenMotionEvent(SDL_PenMotionEvent evtPenMotion)
         {
+            using var _ = pushEventTimestamp(evtPenMotion.timestamp);
+
             var deviceType = evtPenMotion.device_type.ToTabletPenDeviceType();
             var penPosition = new Vector2(evtPenMotion.x, evtPenMotion.y) * Scale;
             bool pressed = evtPenMotion.pen_state.HasFlagFast(SDL_PenInputFlags.SDL_PEN_INPUT_DOWN);
@@ -564,6 +634,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handlePenTouchEvent(SDL_PenTouchEvent evtPenTouch)
         {
+            using var _ = pushEventTimestamp(evtPenTouch.timestamp);
+
             var deviceType = evtPenTouch.device_type.ToTabletPenDeviceType();
             var penPosition = new Vector2(evtPenTouch.x, evtPenTouch.y) * Scale;
             bool down = evtPenTouch.down;
@@ -577,6 +649,8 @@ namespace osu.Framework.Platform.SDL3
 
         private void handlePenButtonEvent(SDL_PenButtonEvent evtPenButton)
         {
+            using var _ = pushEventTimestamp(evtPenButton.timestamp);
+
             var button = (TabletPenButton)(evtPenButton.button - first_pen_button);
 
             if (button >= TabletPenButton.Primary && button <= TabletPenButton.Button8)

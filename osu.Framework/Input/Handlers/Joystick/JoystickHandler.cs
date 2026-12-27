@@ -24,13 +24,17 @@ namespace osu.Framework.Input.Handlers.Joystick
 
         public override bool IsActive => true;
 
+        private ISDLWindow? window;
+
         public override bool Initialize(GameHost host)
         {
             if (!base.Initialize(host))
                 return false;
 
-            if (!(host.Window is ISDLWindow window))
+            if (!(host.Window is ISDLWindow sdlWindow))
                 return false;
+
+            window = sdlWindow;
 
             Enabled.BindValueChanged(e =>
             {
@@ -53,7 +57,7 @@ namespace osu.Framework.Input.Handlers.Joystick
 
         private void enqueueJoystickEvent(IInput evt)
         {
-            PendingInputs.Enqueue(evt);
+            EnqueueInput(evt, window?.CurrentEventTimestamp ?? 0);
             FrameStatistics.Increment(StatisticsCounterType.JoystickEvents);
             statistic_total_events.Value++;
         }

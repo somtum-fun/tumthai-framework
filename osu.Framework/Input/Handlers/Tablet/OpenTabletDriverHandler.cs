@@ -281,7 +281,7 @@ namespace osu.Framework.Input.Handlers.Tablet
             if (!windowActive.Value)
                 return;
 
-            PendingInputs.Enqueue(input);
+            EnqueueInput(input);
             FrameStatistics.Increment(StatisticsCounterType.TabletEvents);
             statistic_total_events.Value++;
         }

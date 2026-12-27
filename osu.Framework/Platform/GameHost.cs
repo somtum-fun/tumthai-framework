@@ -823,6 +823,8 @@ namespace osu.Framework.Platform
                         //we need to ensure all threads have stopped before the window is closed (mainly the draw thread
                         //to avoid GL operations running post-cleanup).
                         Window.Exited += threadRunner.Stop;
+                        if (Renderer is Graphics.SdlGpu.SdlGpuRenderer gpu)
+                            Window.Exited += gpu.Dispose;
 
                         Window.Run();
                     }
@@ -872,6 +874,7 @@ namespace osu.Framework.Platform
                     yield return RendererType.OpenGL;
                     yield return RendererType.Vulkan;
                     yield return RendererType.Deferred_Vulkan;
+                    yield return RendererType.SdlGpu_Vulkan;
 
                     break;
 
@@ -880,6 +883,7 @@ namespace osu.Framework.Platform
                     yield return RendererType.Deferred_OpenGL;
                     yield return RendererType.Vulkan;
                     yield return RendererType.Deferred_Vulkan;
+                    yield return RendererType.SdlGpu_Vulkan;
 
                     break;
 
@@ -925,6 +929,9 @@ namespace osu.Framework.Platform
             // Attempt to initialise various veldrid surface types (and legacy GL).
             var rendererTypes = GetPreferredRenderersForCurrentPlatform().Where(r => r != RendererType.Automatic).ToList();
 
+            // SDL_GPU is opt-in. Never select it as an automatic fallback.
+            rendererTypes.Remove(RendererType.SdlGpu_Vulkan);
+
             // Move user's preference to the start of the attempts.
             if (!configRenderer.IsDefault)
             {
@@ -940,6 +947,10 @@ namespace osu.Framework.Platform
                 {
                     switch (type)
                     {
+                        case RendererType.SdlGpu_Vulkan:
+                            SetupRendererAndWindow(new Graphics.SdlGpu.SdlGpuRenderer(), GraphicsSurfaceType.Vulkan);
+                            break;
+
                         case RendererType.OpenGL:
                             // Use the legacy GL renderer. This is basically guaranteed to support all platforms
                             // and performs better than the Veldrid-GL renderer due to reduction in allocs.
@@ -1016,6 +1027,11 @@ namespace osu.Framework.Platform
         {
             switch (renderer)
             {
+                case "sdlgpu":
+                    ResolvedRenderer = RendererType.SdlGpu_Vulkan;
+                    SetupRendererAndWindow(new Graphics.SdlGpu.SdlGpuRenderer(), GraphicsSurfaceType.Vulkan);
+                    break;
+
                 case "veldrid":
                     SetupRendererAndWindow(new VeldridRenderer(), surfaceType);
                     break;
@@ -1065,6 +1081,7 @@ namespace osu.Framework.Platform
                 Logger.Log("🖼️ Renderer initialisation failed with:");
                 Logger.Log(e.ToString());
 
+                (Renderer as Graphics.SdlGpu.SdlGpuRenderer)?.Dispose();
                 Window?.Close();
                 Window?.Dispose();
                 Window = null;
@@ -1594,6 +1611,7 @@ namespace osu.Framework.Platform
             inputConfig?.Dispose();
             Config?.Dispose();
             DebugConfig?.Dispose();
+            (Renderer as Graphics.SdlGpu.SdlGpuRenderer)?.Dispose();
 
             Window?.Dispose();
 

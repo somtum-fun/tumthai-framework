@@ -1,6 +1,7 @@
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System.Diagnostics;
 using ManagedBass;
 using osu.Framework.Audio.Mixing.Bass;
 using osu.Framework.Audio.Track;
@@ -10,8 +11,17 @@ namespace osu.Framework.Audio
     /// <summary>
     /// Computes and caches amplitudes for a bass channel.
     /// </summary>
-    internal class BassAmplitudeProcessor
+    public class BassAmplitudeProcessor
     {
+        /// <summary>
+        /// When enabled, limits BASS level and FFT reads to 60 Hz.
+        /// </summary>
+        public static volatile bool ThrottleUpdates;
+
+        private static readonly long min_update_interval_ticks = Stopwatch.Frequency / 60;
+
+        private long lastUpdateTimestamp;
+
         /// <summary>
         /// The most recent amplitude data. Note that this is updated on an ongoing basis and there is no guarantee it is in a consistent (single sample) state.
         /// If you need consistent data, make a copy of FrequencyAmplitudes while on the audio thread.
@@ -20,7 +30,7 @@ namespace osu.Framework.Audio
 
         private readonly IBassAudioChannel channel;
 
-        public BassAmplitudeProcessor(IBassAudioChannel channel)
+        internal BassAmplitudeProcessor(IBassAudioChannel channel)
         {
             this.channel = channel;
         }
@@ -33,6 +43,15 @@ namespace osu.Framework.Audio
         {
             if (channel.Handle == 0)
                 return;
+
+            if (ThrottleUpdates)
+            {
+                long now = Stopwatch.GetTimestamp();
+                if (lastUpdateTimestamp != 0 && now - lastUpdateTimestamp < min_update_interval_ticks)
+                    return;
+
+                lastUpdateTimestamp = now;
+            }
 
             bool active = channel.Mixer.ChannelIsActive(channel) == PlaybackState.Playing;
 

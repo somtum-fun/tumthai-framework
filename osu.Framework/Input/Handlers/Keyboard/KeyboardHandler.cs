@@ -16,13 +16,17 @@ namespace osu.Framework.Input.Handlers.Keyboard
 
         public override bool IsActive => true;
 
+        private ISDLWindow? window;
+
         public override bool Initialize(GameHost host)
         {
             if (!base.Initialize(host))
                 return false;
 
-            if (!(host.Window is ISDLWindow window))
+            if (!(host.Window is ISDLWindow sdlWindow))
                 return false;
+
+            window = sdlWindow;
 
             Enabled.BindValueChanged(e =>
             {
@@ -43,7 +47,7 @@ namespace osu.Framework.Input.Handlers.Keyboard
 
         private void enqueueInput(IInput input)
         {
-            PendingInputs.Enqueue(input);
+            EnqueueInput(input, window?.CurrentEventTimestamp ?? 0);
             FrameStatistics.Increment(StatisticsCounterType.KeyEvents);
             statistic_total_events.Value++;
         }

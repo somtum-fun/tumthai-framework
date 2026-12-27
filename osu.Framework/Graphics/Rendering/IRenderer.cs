@@ -430,6 +430,13 @@ namespace osu.Framework.Graphics.Rendering
         IVertexBatch<TVertex> CreateQuadBatch<TVertex>(int size, int maxBuffers) where TVertex : unmanaged, IEquatable<TVertex>, IVertex;
 
         /// <summary>
+        /// Draws a contiguous batch of textured quads sharing the same <paramref name="texture"/> and active shader/blend state.
+        /// </summary>
+        /// <param name="texture">The texture to draw.</param>
+        /// <param name="quads">The screen-space quads and sRGB colours to draw.</param>
+        void DrawTexturedQuads(Texture texture, ReadOnlySpan<TexturedQuad2D> quads);
+
+        /// <summary>
         /// Creates a buffer that stores data for a uniform block of a <see cref="IShader"/>.
         /// </summary>
         /// <typeparam name="TData">The type of data in the buffer.</typeparam>

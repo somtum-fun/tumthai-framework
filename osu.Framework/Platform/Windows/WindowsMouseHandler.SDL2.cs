@@ -128,12 +128,12 @@ namespace osu.Framework.Platform.Windows
                 position -= new Vector2(window.Position.X, window.Position.Y);
                 position *= window.Scale;
 
-                PendingInputs.Enqueue(new MousePositionAbsoluteInput { Position = position });
+                EnqueueInput(new MousePositionAbsoluteInput { Position = position });
                 statistic_absolute_events.Value++;
             }
             else
             {
-                PendingInputs.Enqueue(new MousePositionRelativeInput { Delta = new Vector2(mouse.LastX, mouse.LastY) * sensitivity });
+                EnqueueInput(new MousePositionRelativeInput { Delta = new Vector2(mouse.LastX, mouse.LastY) * sensitivity });
                 statistic_relative_events.Value++;
             }
 

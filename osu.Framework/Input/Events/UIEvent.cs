@@ -30,6 +30,12 @@ namespace osu.Framework.Input.Events
         public readonly InputState CurrentState;
 
         /// <summary>
+        /// The monotonic <see cref="System.Diagnostics.Stopwatch"/> timestamp at which the input producing this event was captured,
+        /// or 0 if no capture timestamp was attached.
+        /// </summary>
+        public readonly long Timestamp;
+
+        /// <summary>
         /// The current target <see cref="Drawable"/> of this event.
         /// This can be modified to reuse an instance many times.
         /// </summary>
@@ -74,6 +80,7 @@ namespace osu.Framework.Input.Events
         protected UIEvent([NotNull] InputState state)
         {
             CurrentState = state ?? throw new ArgumentNullException(nameof(state));
+            Timestamp = state.Timestamp;
         }
 
         public override string ToString() => $"{GetType().ReadableName()}()";

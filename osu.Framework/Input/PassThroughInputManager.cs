@@ -49,6 +49,15 @@ namespace osu.Framework.Input
 
         private InputManager? parentInputManager;
 
+        /// <summary>
+        /// Whether this input manager has deferred parent inputs awaiting application.
+        /// </summary>
+        protected virtual bool HasPendingParentInputs => false;
+
+        public override long LastInputCollectionTimestamp => UseParentInput && parentInputManager != null
+            ? parentInputManager.LastInputCollectionTimestamp
+            : base.LastInputCollectionTimestamp;
+
         protected override void LoadComplete()
         {
             base.LoadComplete();
@@ -89,6 +98,24 @@ namespace osu.Framework.Input
             return pendingInputs;
         }
 
+        protected virtual void ApplyParentInput(IInput input, UIEvent sourceEvent)
+            => ApplyInput(input, sourceEvent.Timestamp);
+
+        protected void ApplyInput(IInput input, long timestamp)
+        {
+            long previousTimestamp = CurrentState.Timestamp;
+            CurrentState.Timestamp = timestamp;
+
+            try
+            {
+                input.Apply(CurrentState, this);
+            }
+            finally
+            {
+                CurrentState.Timestamp = previousTimestamp;
+            }
+        }
+
         protected override bool Handle(UIEvent e)
         {
             if (!UseParentInput) return false;
@@ -105,22 +132,22 @@ namespace osu.Framework.Input
                 {
                     case MouseDownEvent penDown:
                         Debug.Assert(penDown.Button == MouseButton.Left);
-                        new MouseButtonInputFromPen(true) { DeviceType = penInput.DeviceType }.Apply(CurrentState, this);
+                        ApplyParentInput(new MouseButtonInputFromPen(true) { DeviceType = penInput.DeviceType }, penDown);
                         return false;
 
                     case MouseUpEvent penUp:
                         Debug.Assert(penUp.Button == MouseButton.Left);
-                        new MouseButtonInputFromPen(false) { DeviceType = penInput.DeviceType }.Apply(CurrentState, this);
+                        ApplyParentInput(new MouseButtonInputFromPen(false) { DeviceType = penInput.DeviceType }, penUp);
                         return false;
 
                     case MouseMoveEvent penMove:
-                        if (penMove.ScreenSpaceMousePosition != CurrentState.Mouse.Position)
+                        if (HasPendingParentInputs || !CurrentState.Mouse.IsPositionValid || penMove.ScreenSpaceMousePosition != CurrentState.Mouse.Position)
                         {
-                            new MousePositionAbsoluteInputFromPen
+                            ApplyParentInput(new MousePositionAbsoluteInputFromPen
                             {
                                 Position = penMove.ScreenSpaceMousePosition,
                                 DeviceType = penInput.DeviceType
-                            }.Apply(CurrentState, this);
+                            }, penMove);
                         }
 
                         return false;
@@ -130,71 +157,76 @@ namespace osu.Framework.Input
             switch (e)
             {
                 case MouseDownEvent mouseDown:
-                    new MouseButtonInput(mouseDown.Button, true).Apply(CurrentState, this);
+                    ApplyParentInput(new MouseButtonInput(mouseDown.Button, true), mouseDown);
                     break;
 
                 case MouseUpEvent mouseUp:
-                    new MouseButtonInput(mouseUp.Button, false).Apply(CurrentState, this);
+                    ApplyParentInput(new MouseButtonInput(mouseUp.Button, false), mouseUp);
                     break;
 
                 case MouseMoveEvent mouseMove:
-                    if (mouseMove.ScreenSpaceMousePosition != CurrentState.Mouse.Position)
-                        new MousePositionAbsoluteInput { Position = mouseMove.ScreenSpaceMousePosition }.Apply(CurrentState, this);
+                    if (HasPendingParentInputs || !CurrentState.Mouse.IsPositionValid || mouseMove.ScreenSpaceMousePosition != CurrentState.Mouse.Position)
+                        ApplyParentInput(new MousePositionAbsoluteInput { Position = mouseMove.ScreenSpaceMousePosition }, mouseMove);
                     break;
 
                 case ScrollEvent scroll:
-                    new MouseScrollRelativeInput { Delta = scroll.ScrollDelta, IsPrecise = scroll.IsPrecise }.Apply(CurrentState, this);
+                    ApplyParentInput(new MouseScrollRelativeInput { Delta = scroll.ScrollDelta, IsPrecise = scroll.IsPrecise }, scroll);
                     break;
 
                 case KeyDownEvent keyDown:
                     if (keyDown.Repeat)
                         return false;
 
-                    new KeyboardKeyInput(keyDown.Key, true).Apply(CurrentState, this);
+                    ApplyParentInput(new KeyboardKeyInput(keyDown.Key, true), keyDown);
                     break;
 
                 case KeyUpEvent keyUp:
-                    new KeyboardKeyInput(keyUp.Key, false).Apply(CurrentState, this);
+                    ApplyParentInput(new KeyboardKeyInput(keyUp.Key, false), keyUp);
                     break;
 
                 case TouchEvent touch:
-                    new TouchInput(touch.ScreenSpaceTouch, touch.IsActive(touch.ScreenSpaceTouch)).Apply(CurrentState, this);
+                    // A release at a new position also raises a move with an already inactive touch.
+                    // The following TouchUpEvent carries both changes and must determine the release time.
+                    bool active = touch.IsActive(touch.ScreenSpaceTouch);
+                    if (active || touch is not TouchMoveEvent)
+                        ApplyParentInput(new TouchInput(touch.ScreenSpaceTouch, active), touch);
+
                     break;
 
                 case JoystickPressEvent joystickPress:
-                    new JoystickButtonInput(joystickPress.Button, true).Apply(CurrentState, this);
+                    ApplyParentInput(new JoystickButtonInput(joystickPress.Button, true), joystickPress);
                     break;
 
                 case JoystickReleaseEvent joystickRelease:
-                    new JoystickButtonInput(joystickRelease.Button, false).Apply(CurrentState, this);
+                    ApplyParentInput(new JoystickButtonInput(joystickRelease.Button, false), joystickRelease);
                     break;
 
                 case JoystickAxisMoveEvent joystickAxisMove:
-                    new JoystickAxisInput(joystickAxisMove.Axis).Apply(CurrentState, this);
+                    ApplyParentInput(new JoystickAxisInput(joystickAxisMove.Axis), joystickAxisMove);
                     break;
 
                 case MidiDownEvent midiDown:
-                    new MidiKeyInput(midiDown.Key, midiDown.Velocity, true).Apply(CurrentState, this);
+                    ApplyParentInput(new MidiKeyInput(midiDown.Key, midiDown.Velocity, true), midiDown);
                     break;
 
                 case MidiUpEvent midiUp:
-                    new MidiKeyInput(midiUp.Key, midiUp.Velocity, false).Apply(CurrentState, this);
+                    ApplyParentInput(new MidiKeyInput(midiUp.Key, midiUp.Velocity, false), midiUp);
                     break;
 
                 case TabletPenButtonPressEvent tabletPenButtonPress:
-                    new TabletPenButtonInput(tabletPenButtonPress.Button, true).Apply(CurrentState, this);
+                    ApplyParentInput(new TabletPenButtonInput(tabletPenButtonPress.Button, true), tabletPenButtonPress);
                     break;
 
                 case TabletPenButtonReleaseEvent tabletPenButtonRelease:
-                    new TabletPenButtonInput(tabletPenButtonRelease.Button, false).Apply(CurrentState, this);
+                    ApplyParentInput(new TabletPenButtonInput(tabletPenButtonRelease.Button, false), tabletPenButtonRelease);
                     break;
 
                 case TabletAuxiliaryButtonPressEvent tabletAuxiliaryButtonPress:
-                    new TabletAuxiliaryButtonInput(tabletAuxiliaryButtonPress.Button, true).Apply(CurrentState, this);
+                    ApplyParentInput(new TabletAuxiliaryButtonInput(tabletAuxiliaryButtonPress.Button, true), tabletAuxiliaryButtonPress);
                     break;
 
                 case TabletAuxiliaryButtonReleaseEvent tabletAuxiliaryButtonRelease:
-                    new TabletAuxiliaryButtonInput(tabletAuxiliaryButtonRelease.Button, false).Apply(CurrentState, this);
+                    ApplyParentInput(new TabletAuxiliaryButtonInput(tabletAuxiliaryButtonRelease.Button, false), tabletAuxiliaryButtonRelease);
                     break;
             }
 
@@ -208,7 +240,7 @@ namespace osu.Framework.Input
             // There are scenarios wherein we cannot receive the release events of pressed inputs. For simplicity, sync every frame.
             // This intentionally omits mouse position syncing because they don't apply to the above logic of "being unable to receive" such events
             // (and also because there are game-side usages that stop working correctly if that is done, e.g. osu! touch input handling)
-            if (UseParentInput)
+            if (UseParentInput && !HasPendingParentInputs)
             {
                 syncReleasedInputs();
                 syncJoystickAxes();

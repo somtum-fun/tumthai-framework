@@ -228,6 +228,12 @@ namespace osu.Framework.Audio
         public Scheduler EventScheduler;
 
         internal IBindableList<AudioMixer> ActiveMixers => activeMixers;
+
+        /// <summary>
+        /// When enabled, pauses the 1 Hz background audio device enumeration loop.
+        /// </summary>
+        public static volatile bool PauseDevicePolling;
+
         private readonly BindableList<AudioMixer> activeMixers = new BindableList<AudioMixer>();
 
         private readonly Lazy<TrackStore> globalTrackStore;
@@ -295,7 +301,7 @@ namespace osu.Framework.Audio
                     {
                         try
                         {
-                            if (CheckForDeviceChanges(audioDevices))
+                            if (!PauseDevicePolling && CheckForDeviceChanges(audioDevices))
                                 syncAudioDevices();
                             Thread.Sleep(1000);
                         }

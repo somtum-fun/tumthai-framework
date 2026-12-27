@@ -13,13 +13,17 @@ namespace osu.Framework.Input.Handlers.Touch
 
         public override bool IsActive => true;
 
+        private ISDLWindow? window;
+
         public override bool Initialize(GameHost host)
         {
             if (!base.Initialize(host))
                 return false;
 
-            if (!(host.Window is ISDLWindow window))
+            if (!(host.Window is ISDLWindow sdlWindow))
                 return false;
+
+            window = sdlWindow;
 
             Enabled.BindValueChanged(enabled =>
             {
@@ -50,7 +54,7 @@ namespace osu.Framework.Input.Handlers.Touch
 
         private void enqueueTouch(Input.Touch touch, bool activate)
         {
-            PendingInputs.Enqueue(new TouchInput(touch, activate));
+            EnqueueInput(new TouchInput(touch, activate), window?.CurrentEventTimestamp ?? 0);
             FrameStatistics.Increment(StatisticsCounterType.TouchEvents);
             statistic_total_events.Value++;
         }

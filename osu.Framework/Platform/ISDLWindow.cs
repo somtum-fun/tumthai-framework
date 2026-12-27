@@ -34,6 +34,12 @@ namespace osu.Framework.Platform
         bool CapsLockPressed { get; }
         bool KeyboardAttached { get; }
 
+        /// <summary>
+        /// The monotonic <see cref="System.Diagnostics.Stopwatch"/> timestamp for the SDL input event currently being dispatched on this thread,
+        /// or 0 if no SDL event timestamp is active.
+        /// </summary>
+        long CurrentEventTimestamp { get; }
+
         void UpdateMousePosition(Vector2 position);
 
         void StartTextInput(TextInputProperties properties);

@@ -66,22 +66,22 @@ namespace osu.Framework.Input.States
             if (!HasAnyButtonPressed)
                 return new ButtonStateDifference(lastButtons.pressedButtons.ToArray(), Array.Empty<TButton>());
 
-            List<TButton> released = new List<TButton>();
-            List<TButton> pressed = new List<TButton>();
+            List<TButton>? released = null;
+            List<TButton>? pressed = null;
 
             foreach (var b in pressedButtons)
             {
                 if (!lastButtons.pressedButtons.Contains(b))
-                    pressed.Add(b);
+                    (pressed ??= new List<TButton>()).Add(b);
             }
 
             foreach (var b in lastButtons.pressedButtons)
             {
                 if (!pressedButtons.Contains(b))
-                    released.Add(b);
+                    (released ??= new List<TButton>()).Add(b);
             }
 
-            return new ButtonStateDifference(released.ToArray(), pressed.ToArray());
+            return new ButtonStateDifference(released?.ToArray() ?? Array.Empty<TButton>(), pressed?.ToArray() ?? Array.Empty<TButton>());
         }
 
         /// <summary>

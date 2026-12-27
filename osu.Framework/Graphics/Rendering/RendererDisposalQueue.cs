@@ -14,6 +14,7 @@ namespace osu.Framework.Graphics.Rendering
     {
         private readonly List<IPendingDisposal> newDisposals;
         private readonly List<IPendingDisposal> pendingDisposals;
+        private bool completed;
 
         public RendererDisposalQueue()
         {
@@ -31,7 +32,31 @@ namespace osu.Framework.Graphics.Rendering
         public void ScheduleDisposal<T>(Action<T> disposalAction, T target)
         {
             lock (newDisposals)
-                newDisposals.Add(new PendingDisposal<T>(disposalAction, target));
+            {
+                if (!completed)
+                {
+                    newDisposals.Add(new PendingDisposal<T>(disposalAction, target));
+                    return;
+                }
+            }
+
+            disposalAction(target);
+        }
+
+        // Called after the draw thread has stopped. Later disposals no longer have a frame to wait for.
+        public void Complete()
+        {
+            lock (newDisposals)
+            {
+                completed = true;
+                pendingDisposals.AddRange(newDisposals);
+                newDisposals.Clear();
+            }
+
+            foreach (var disposal in pendingDisposals)
+                disposal.Run();
+
+            pendingDisposals.Clear();
         }
 
         /// <summary>

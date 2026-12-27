@@ -57,7 +57,8 @@ namespace osu.Framework.Graphics.Lines
                 // Size must be divisible by 4 such that the amount of vertices is a multiple of the amount of vertices
                 // per primitive (quads in this case). Otherwise overflowing the batch will result in wrong
                 // grouping of vertices into primitives.
-                quadBatch ??= renderer.CreateQuadBatch<PathVertex>(9000, 10);
+                // Keep the initial staging buffer for short paths below the large object heap threshold.
+                quadBatch ??= renderer.CreateQuadBatch<PathVertex>(512, 10);
 
                 renderer.PushLocalMatrix(DrawInfo.Matrix);
 

@@ -76,7 +76,13 @@ namespace osu.Framework.Testing.Input
         public void Input(IInput input)
         {
             UseParentInput = false;
-            handler.EnqueueInput(input);
+            handler.Enqueue(input);
+        }
+
+        public void Input(IInput input, long timestamp)
+        {
+            UseParentInput = false;
+            handler.Enqueue(input, timestamp);
         }
 
         /// <summary>
@@ -198,10 +204,7 @@ namespace osu.Framework.Testing.Input
             public override bool Initialize(GameHost host) => true;
             public override bool IsActive => true;
 
-            public void EnqueueInput(IInput input)
-            {
-                PendingInputs.Enqueue(input);
-            }
+            public void Enqueue(IInput input, long timestamp = 0) => EnqueueInput(input, timestamp, enforceMonotonic: timestamp == 0);
         }
     }
 }

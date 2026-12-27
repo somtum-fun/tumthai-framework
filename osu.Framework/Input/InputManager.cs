@@ -14,6 +14,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Input.Events;
 using osu.Framework.Input.Handlers;
+using osu.Framework.Input.Handlers.Keyboard;
 using osu.Framework.Input.StateChanges;
 using osu.Framework.Input.StateChanges.Events;
 using osu.Framework.Input.States;
@@ -32,6 +33,28 @@ namespace osu.Framework.Input
 {
     public abstract partial class InputManager : Container, IInputStateChangeHandler, IFocusManager
     {
+        /// <summary>
+        /// When enabled, pointer and other non-keyboard handlers are drained before <see cref="KeyboardHandler"/>s
+        /// so cursor updates apply before keyboard presses within the same frame.
+        /// </summary>
+        public static volatile bool PrioritizePointerBeforeKeyboard;
+
+        /// <summary>
+        /// When enabled, contiguous mouse and pen motion inputs within a single update are coalesced.
+        /// </summary>
+        public static volatile bool CoalesceMouseMotion;
+
+        /// <summary>
+        /// When enabled, pending inputs are merged across handlers in chronological timestamp order
+        /// and propagated with their capture timestamps.
+        /// </summary>
+        public static volatile bool UseTimestampedInput;
+
+        /// <summary>
+        /// The monotonic <see cref="Stopwatch"/> timestamp recorded immediately before draining input handlers on the last update.
+        /// </summary>
+        public virtual long LastInputCollectionTimestamp { get; protected set; }
+
         /// <summary>
         /// The initial delay before key repeat begins.
         /// </summary>
@@ -468,11 +491,24 @@ namespace osu.Framework.Input
 
             var pendingInputs = GetPendingInputs();
 
-            if (pendingInputs.Count > 0)
+            if (pendingInputs.Count > 0 || lastMouseMove?.Timestamp > 0)
                 lastMouseMove = null;
 
-            foreach (var result in pendingInputs)
-                result.Apply(CurrentState, this);
+            // Overrides of GetPendingInputs may return their own list, or add to ours.
+            bool hasTimestamps = ReferenceEquals(pendingInputs, inputs) && inputTimestamps.Count == pendingInputs.Count;
+
+            try
+            {
+                for (int i = 0; i < pendingInputs.Count; i++)
+                {
+                    CurrentState.Timestamp = hasTimestamps ? inputTimestamps[i] : 0;
+                    pendingInputs[i].Apply(CurrentState, this);
+                }
+            }
+            finally
+            {
+                CurrentState.Timestamp = 0;
+            }
 
             if (CurrentState.Mouse.IsPositionValid)
             {
@@ -527,7 +563,13 @@ namespace osu.Framework.Input
 
         private readonly List<IInput> inputs = new List<IInput>();
 
+        private readonly List<long> inputTimestamps = new List<long>();
+
         private readonly List<IInput> dequeuedInputs = new List<IInput>();
+
+        private readonly List<TimestampedInput> dequeuedTimestampedInputs = new List<TimestampedInput>();
+
+        private readonly List<CollectedInput> collectedInputs = new List<CollectedInput>();
 
         private InputHandler mouseSource;
 
@@ -542,48 +584,120 @@ namespace osu.Framework.Input
         /// </summary>
         private const int mouse_source_debounce_time = 50;
 
+        private readonly record struct CollectedInput(IInput Input, long Timestamp, int Sequence);
+
         protected virtual List<IInput> GetPendingInputs()
         {
+            bool timestamped = UseTimestampedInput;
+            long collectionTimestamp = timestamped ? Stopwatch.GetTimestamp() : 0;
+            LastInputCollectionTimestamp = collectionTimestamp;
+
             double now = Clock.CurrentTime;
             double elapsed = now - lastPendingInputRetrievalTime;
             lastPendingInputRetrievalTime = now;
 
             inputs.Clear();
+            inputTimestamps.Clear();
 
             bool reachedPreviousMouseSource = false;
 
-            foreach (var h in InputHandlers)
+            collectedInputs.Clear();
+
+            if (PrioritizePointerBeforeKeyboard)
+            {
+                foreach (var h in InputHandlers)
+                {
+                    if (!(h is KeyboardHandler))
+                        collectFromHandler(h);
+                }
+
+                foreach (var h in InputHandlers)
+                {
+                    if (h is KeyboardHandler)
+                        collectFromHandler(h);
+                }
+            }
+            else
+            {
+                foreach (var h in InputHandlers)
+                    collectFromHandler(h);
+            }
+
+            mouseSourceDebounceTimeRemaining -= elapsed;
+
+            if (timestamped)
+            {
+                // Preserve handler priority and enqueue order when capture timestamps match.
+                collectedInputs.Sort(static (x, y) =>
+                {
+                    int comparison = x.Timestamp.CompareTo(y.Timestamp);
+                    return comparison != 0 ? comparison : x.Sequence.CompareTo(y.Sequence);
+                });
+
+                foreach (var item in collectedInputs)
+                {
+                    inputs.Add(item.Input);
+                    inputTimestamps.Add(item.Timestamp);
+                }
+            }
+
+            if (CoalesceMouseMotion && inputs.Count > 1)
+                coalesceMouseMotion(inputs, timestamped ? inputTimestamps : null);
+
+            return inputs;
+
+            bool acceptMouseSource(InputHandler h, IInput i)
+            {
+                // To avoid the same device reporting via two channels (and causing feedback), only one handler should be allowed to
+                // report mouse position data at a time. Handlers are given priority based on their constructed order.
+                // Devices which higher priority are allowed to take over control immediately, after which a delay is enforced (on every subsequent positional report)
+                // before a lower priority device can obtain control.
+                if (i is MousePositionAbsoluteInput || i is MousePositionRelativeInput)
+                {
+                    if (mouseSource == null // a new device taking control when no existing preference is present.
+                        || mouseSource == h // if this is the device which currently has control, renew the debounce delay.
+                        || !reachedPreviousMouseSource // we have not reached the previous mouse source, so a higher priority device can take over control.
+                        || mouseSourceDebounceTimeRemaining <= 0) // a lower priority device taking over control if the debounce delay has elapsed.
+                    {
+                        mouseSource = h;
+                        mouseSourceDebounceTimeRemaining = mouse_source_debounce_time;
+                    }
+                    else
+                    {
+                        // drop positional input if we did not meet the criteria to be the current reporting handler.
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            void collectFromHandler(InputHandler h)
             {
                 if (!h.IsActive)
-                    continue;
+                    return;
 
-                dequeuedInputs.Clear();
-                h.CollectPendingInputs(dequeuedInputs);
-
-                foreach (var i in dequeuedInputs)
+                if (timestamped)
                 {
-                    // To avoid the same device reporting via two channels (and causing feedback), only one handler should be allowed to
-                    // report mouse position data at a time. Handlers are given priority based on their constructed order.
-                    // Devices which higher priority are allowed to take over control immediately, after which a delay is enforced (on every subsequent positional report)
-                    // before a lower priority device can obtain control.
-                    if (i is MousePositionAbsoluteInput || i is MousePositionRelativeInput)
-                    {
-                        if (mouseSource == null // a new device taking control when no existing preference is present.
-                            || mouseSource == h // if this is the device which currently has control, renew the debounce delay.
-                            || !reachedPreviousMouseSource // we have not reached the previous mouse source, so a higher priority device can take over control.
-                            || mouseSourceDebounceTimeRemaining <= 0) // a lower priority device taking over control if the debounce delay has elapsed.
-                        {
-                            mouseSource = h;
-                            mouseSourceDebounceTimeRemaining = mouse_source_debounce_time;
-                        }
-                        else
-                        {
-                            // drop positional input if we did not meet the criteria to be the current reporting handler.
-                            continue;
-                        }
-                    }
+                    dequeuedTimestampedInputs.Clear();
+                    h.CollectPendingTimestampedInputs(dequeuedTimestampedInputs, dequeuedInputs, collectionTimestamp);
 
-                    inputs.Add(i);
+                    foreach (var item in dequeuedTimestampedInputs)
+                    {
+                        if (acceptMouseSource(h, item.Input))
+                            collectedInputs.Add(new CollectedInput(item.Input, item.Timestamp, collectedInputs.Count));
+                    }
+                }
+                else
+                {
+                    dequeuedInputs.Clear();
+                    h.CollectPendingInputs(dequeuedInputs);
+
+                    foreach (var input in dequeuedInputs)
+                    {
+                        if (acceptMouseSource(h, input))
+                            inputs.Add(input);
+                    }
                 }
 
                 // track whether we have passed the handler which is currently in control of positional handling.
@@ -591,9 +705,85 @@ namespace osu.Framework.Input
                 if (mouseSource == h)
                     reachedPreviousMouseSource = true;
             }
+        }
 
-            mouseSourceDebounceTimeRemaining -= elapsed;
-            return inputs;
+        private static void coalesceMouseMotion(List<IInput> list, List<long> timestamps)
+        {
+            int writeIndex = 0;
+            int readIndex = 0;
+
+            while (readIndex < list.Count)
+            {
+                IInput curr = list[readIndex];
+                Type currType = curr.GetType();
+
+                if (currType == typeof(MousePositionRelativeInput) || currType == typeof(MousePositionRelativeInputFromPen))
+                {
+                    var firstRel = (MousePositionRelativeInput)curr;
+                    TabletPenDeviceType? penDevice = (curr as MousePositionRelativeInputFromPen)?.DeviceType;
+                    Vector2 delta = firstRel.Delta;
+                    int next = readIndex + 1;
+
+                    while (next < list.Count
+                           && list[next].GetType() == currType
+                           && (penDevice == null || ((MousePositionRelativeInputFromPen)list[next]).DeviceType == penDevice.Value))
+                    {
+                        delta += ((MousePositionRelativeInput)list[next]).Delta;
+                        next++;
+                    }
+
+                    list[writeIndex] = next == readIndex + 1
+                        ? firstRel
+                        : penDevice != null
+                            ? new MousePositionRelativeInputFromPen { Delta = delta, DeviceType = penDevice.Value }
+                            : new MousePositionRelativeInput { Delta = delta };
+
+                    if (timestamps != null)
+                        timestamps[writeIndex] = timestamps[next - 1];
+
+                    writeIndex++;
+                    readIndex = next;
+                    continue;
+                }
+
+                if (currType == typeof(MousePositionAbsoluteInput) || currType == typeof(MousePositionAbsoluteInputFromPen))
+                {
+                    TabletPenDeviceType? penDevice = (curr as MousePositionAbsoluteInputFromPen)?.DeviceType;
+                    IInput lastAbs = curr;
+                    int next = readIndex + 1;
+
+                    while (next < list.Count
+                           && list[next].GetType() == currType
+                           && (penDevice == null || ((MousePositionAbsoluteInputFromPen)list[next]).DeviceType == penDevice.Value))
+                    {
+                        lastAbs = list[next];
+                        next++;
+                    }
+
+                    list[writeIndex] = lastAbs;
+
+                    if (timestamps != null)
+                        timestamps[writeIndex] = timestamps[next - 1];
+
+                    writeIndex++;
+                    readIndex = next;
+                    continue;
+                }
+
+                list[writeIndex] = curr;
+
+                if (timestamps != null)
+                    timestamps[writeIndex] = timestamps[readIndex];
+
+                writeIndex++;
+                readIndex++;
+            }
+
+            if (writeIndex < list.Count)
+            {
+                list.RemoveRange(writeIndex, list.Count - writeIndex);
+                timestamps?.RemoveRange(writeIndex, timestamps.Count - writeIndex);
+            }
         }
 
         private readonly List<Drawable> inputQueue = new List<Drawable>();

@@ -16,6 +16,72 @@ namespace osu.Framework.Graphics.Shaders
 {
     public class ShaderCompilationStore
     {
+        internal bool TryGetCachedBinary(string key, [NotNullWhen(true)] out byte[]? bytes)
+        {
+            bytes = null;
+
+            try
+            {
+                if (CacheStorage == null)
+                    return false;
+
+                string filename = $"{key}#{cache_version}.bin";
+
+                lock (save_lock)
+                {
+                    if (!CacheStorage.Exists(filename))
+                        return false;
+
+                    using var stream = CacheStorage.GetStream(filename);
+                    using var br = new BinaryReader(stream);
+
+                    int length = br.ReadInt32();
+                    if (length <= 0 || length > 16 * 1024 * 1024)
+                        return false;
+
+                    byte[] payload = br.ReadBytes(length);
+                    if (payload.Length != length || !System.Security.Cryptography.SHA256.HashData(payload).AsSpan().SequenceEqual(br.ReadBytes(System.Security.Cryptography.SHA256.HashSizeInBytes)))
+                        return false;
+
+                    bytes = payload;
+                    return true;
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.Error(e, "Failed to read a cached shader. Recompiling.");
+                bytes = null;
+                return false;
+            }
+        }
+
+        internal void SaveCachedBinary(string key, byte[] bytes)
+        {
+            lock (save_lock)
+            {
+                if (CacheStorage == null)
+                    return;
+
+                try
+                {
+                    string filename = $"{key}#{cache_version}.bin";
+
+                    using var stream = CacheStorage.CreateFileSafely(filename);
+                    using var bw = new BinaryWriter(stream);
+
+                    bw.Write(bytes.Length);
+                    bw.Write(bytes);
+                    bw.Write(System.Security.Cryptography.SHA256.HashData(bytes));
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, "Failed to save shader to cache.");
+                }
+            }
+        }
+
+        internal static string ComputeKey(string source, string stageTag) => $"{source.ComputeMD5Hash()}#{stageTag}";
+
         /// <summary>
         /// A cache-busting mechanism to be used for when the cross-compilation output changes (i.e. a change to the cross-compiler itself), but the input is not affected.
         /// </summary>

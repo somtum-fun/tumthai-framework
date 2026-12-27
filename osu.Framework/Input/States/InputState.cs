@@ -41,12 +41,19 @@ namespace osu.Framework.Input.States
         public readonly TabletState Tablet;
 
         /// <summary>
+        /// The monotonic <see cref="System.Diagnostics.Stopwatch"/> timestamp of the input currently being applied,
+        /// or 0 if no capture timestamp is active.
+        /// </summary>
+        public long Timestamp;
+
+        /// <summary>
         /// Creates a new <see cref="InputState"/> using the individual input states from another <see cref="InputState"/>.
         /// </summary>
         /// <param name="other">The <see cref="InputState"/> to take the individual input states from. Note that states are not cloned and will remain as references to the same objects.</param>
         public InputState(InputState other)
             : this(other.Mouse, other.Keyboard, other.Touch, other.Joystick, other.Midi, other.Tablet)
         {
+            Timestamp = other.Timestamp;
         }
 
         /// <summary>

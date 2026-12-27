@@ -313,6 +313,37 @@ namespace osu.Framework.Graphics.Rendering
             FlushCurrentBatch(FlushBatchSource.FinishFrame);
         }
 
+        protected void FinishDisposals()
+        {
+            IsInitialised = false;
+            currentActiveBatch = null;
+            FrameBuffer = null;
+            disposalQueue.Complete();
+            globalUniformBuffer?.Dispose();
+        }
+
+        internal void InvalidateTextureBinding(INativeTexture texture)
+        {
+            for (int unit = 0; unit < lastBoundTexture.Length; unit++)
+            {
+                if (lastBoundTexture[unit] != texture)
+                    continue;
+
+                FlushCurrentBatch(FlushBatchSource.BindTexture);
+
+                lastBoundTexture[unit] = null;
+                lastBoundTextureIsAtlas[unit] = false;
+                if (lastActiveTextureUnit == unit)
+                    lastActiveTextureUnit = -1;
+            }
+        }
+
+        internal void RefreshFrameBuffer(IFrameBuffer frameBuffer)
+        {
+            if (FrameBuffer == frameBuffer)
+                setFrameBuffer(frameBuffer, true);
+        }
+
         public void ScheduleExpensiveOperation(ScheduledDelegate operation)
         {
             if (IsInitialised)
@@ -1150,6 +1181,50 @@ namespace osu.Framework.Graphics.Rendering
         /// <inheritdoc cref="IRenderer.CreateQuadBatch{TVertex}"/>
         protected abstract IVertexBatch<TVertex> CreateQuadBatch<TVertex>(int size, int maxBuffers) where TVertex : unmanaged, IEquatable<TVertex>, IVertex;
 
+        /// <summary>
+        /// Draws a contiguous batch of textured quads with pre-resolved texture coordinates and active texture/blend state.
+        /// </summary>
+        protected virtual void DrawTexturedQuadsImplementation(ReadOnlySpan<TexturedQuad2D> quads, RectangleF texRect, RectangleF coordRect)
+        {
+            var batch = DefaultQuadBatch;
+            var texRectVec = new Vector4(texRect.Left, texRect.Top, texRect.Right, texRect.Bottom);
+
+            var v0 = new TexturedVertex2D(this)
+            {
+                TexturePosition = new Vector2(coordRect.Left, coordRect.Bottom),
+                TextureRect = texRectVec,
+                BlendRange = Vector2.Zero,
+            };
+            var v1 = v0;
+            v1.TexturePosition = new Vector2(coordRect.Right, coordRect.Bottom);
+            var v2 = v0;
+            v2.TexturePosition = new Vector2(coordRect.Right, coordRect.Top);
+            var v3 = v0;
+            v3.TexturePosition = new Vector2(coordRect.Left, coordRect.Top);
+
+            for (int i = 0; i < quads.Length; i++)
+            {
+                ref readonly TexturedQuad2D q = ref quads[i];
+                Color4 colour = q.Colour;
+
+                v0.Position = q.BottomLeft;
+                v0.Colour = colour;
+                batch.Add(v0);
+
+                v1.Position = q.BottomRight;
+                v1.Colour = colour;
+                batch.Add(v1);
+
+                v2.Position = q.TopRight;
+                v2.Colour = colour;
+                batch.Add(v2);
+
+                v3.Position = q.TopLeft;
+                v3.Colour = colour;
+                batch.Add(v3);
+            }
+        }
+
         /// <inheritdoc cref="IRenderer.CreateUniformBuffer{TData}"/>
         protected abstract IUniformBuffer<TData> CreateUniformBuffer<TData>() where TData : unmanaged, IEquatable<TData>;
 
@@ -1262,6 +1337,30 @@ namespace osu.Framework.Graphics.Rendering
                 throw new ArgumentException("Maximum number of buffers must be > 0.", nameof(maxBuffers));
 
             return CreateQuadBatch<TVertex>(size, maxBuffers);
+        }
+
+        void IRenderer.DrawTexturedQuads(Texture texture, ReadOnlySpan<TexturedQuad2D> quads)
+        {
+            if (quads.IsEmpty || !BindTexture(texture, 0, null, null))
+                return;
+
+            RectangleF coordRect = texture.GetTextureRect();
+            RectangleF texRect = coordRect;
+
+            if (CurrentWrapModeS == WrapMode.ClampToEdge || CurrentWrapModeT == WrapMode.ClampToEdge)
+            {
+                Vector2 inflationVector = Vector2.Zero;
+                const int mipmap_padding_requirement = (1 << IRenderer.MAX_MIPMAP_LEVELS) / 2;
+
+                if (CurrentWrapModeS == WrapMode.ClampToEdge)
+                    inflationVector.X = mipmap_padding_requirement / (float)texture.Width;
+                if (CurrentWrapModeT == WrapMode.ClampToEdge)
+                    inflationVector.Y = mipmap_padding_requirement / (float)texture.Height;
+
+                texRect = texRect.Inflate(inflationVector);
+            }
+
+            DrawTexturedQuadsImplementation(quads, texRect, coordRect);
         }
 
         private readonly HashSet<Type> validUboTypes = new HashSet<Type>();
